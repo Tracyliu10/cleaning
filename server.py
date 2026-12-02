@@ -5,7 +5,7 @@ import os
 import secrets
 import time
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, time as clock_time, timezone
 from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -44,6 +44,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", kind + "; charset=utf-8")
         self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(content)
 
@@ -93,8 +94,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             size = int(self.headers["Content-Length"])
-            if size < 1 or size > 7_000_000:
-                raise ValueError("提交内容过大")
+            if size > 7_000_000:
+                self.reply(413, {"error": "提交内容过大"})
+                return
+            if size < 1:
+                raise ValueError("请检查输入")
             data = json.loads(self.rfile.read(size))
             if self.path == "/login":
                 username = data["username"].strip().lower()
@@ -199,6 +203,8 @@ class Handler(BaseHTTPRequestHandler):
         if order["layout"] not in LAYOUTS:
             raise ValueError("请选择有效户型")
         start = datetime.fromisoformat(order["checkout"])
+        if not clock_time(8) <= start.time() <= clock_time(16):
+            raise ValueError("可进场时间须在 08:00 至 16:00 之间")
         if kind != TYPES[0]:
             if not order["checkin"] or not order["requirements"]:
                 raise ValueError("短租单须填写下一位住客入住时间和清洁要求")
