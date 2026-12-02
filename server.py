@@ -1,5 +1,6 @@
 import json
 import hmac
+import hashlib
 import os
 import secrets
 import time
@@ -13,13 +14,27 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent
 DB = ROOT / "orders.sqlite3"
 ACCOUNTS = json.loads(os.environ.get("CLEANING_ACCOUNTS", "{}"))
+if os.environ.get("CLEANING_ADMIN_PASSWORD"):
+    ACCOUNTS[os.environ.get("CLEANING_ADMIN_USER", "admin").lower()] = {
+        "role": "admin", "password": os.environ["CLEANING_ADMIN_PASSWORD"]
+    }
+MEMBER_ROLES = ("cm", "ops", "team", "ho", "sales", "viewer")
 SESSIONS = {}
+
+
+def password_hash(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600_000)
+
 TYPES = ("长租退租", "直销短租", "Airbnb")
 LAYOUTS = ("single room", "studio", "1b1b", "2b1b", "2b2b", "3b2b", "4b2b", "4b3b")
 TEAMS = ("北区清洁组", "南区清洁组")
 NEXT = {"已排班": "清洁中", "清洁中": "待验收"}
 with sqlite3.connect(DB) as db:
     db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
+    db.execute("""CREATE TABLE IF NOT EXISTS accounts (
+        username TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, team TEXT,
+        salt BLOB NOT NULL, digest BLOB NOT NULL
+    )""")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -44,10 +59,18 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             self.reply(200, (ROOT / "index.html").read_bytes(), "text/html")
+        elif path == "/accounts":
+            if self.session().get("role") != "admin":
+                self.reply(403, {"error": "仅管理员可以管理账号"})
+                return
+            with sqlite3.connect(DB) as db:
+                self.reply(200, [dict(username=u, name=n, role=r, team=t)
+                                 for u, n, r, t in db.execute(
+                                     "SELECT username, name, role, team FROM accounts ORDER BY username")])
         elif path == "/orders":
             session = self.session()
             role = session.get("role")
-            if not role:
+            if role not in MEMBER_ROLES:
                 self.reply(401, {"error": "请先登录"})
                 return
             with sqlite3.connect(DB) as db:
@@ -58,7 +81,7 @@ class Handler(BaseHTTPRequestHandler):
             for order in orders:
                 if role != "ops":
                     order.pop("receipt", None)
-                if role in ("team", "viewer"):
+                if role in ("team", "viewer", "ho", "sales"):
                     order.pop("phone", None)
                     order.pop("price", None)
                 if role == "cm" and order["role"] == "tenant":
@@ -74,24 +97,56 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("提交内容过大")
             data = json.loads(self.rfile.read(size))
             if self.path == "/login":
-                username = data["username"]
-                account = ACCOUNTS.get(username, {})
-                if (account.get("role") not in ("cm", "ops", "team", "viewer")
-                        or account.get("role") != data["role"]
-                        or not account.get("password")
-                        or not hmac.compare_digest(account["password"].encode(), data["password"].encode())):
+                username = data["username"].strip().lower()
+                password = data["password"]
+                if len(password) > 256:
+                    raise ValueError("密码过长")
+                account = ACCOUNTS.get(username)
+                if account:
+                    valid = hmac.compare_digest(account.get("password", "").encode(), password.encode())
+                else:
+                    with sqlite3.connect(DB) as db:
+                        row = db.execute("SELECT name, role, team, salt, digest FROM accounts WHERE username = ?",
+                                         (username,)).fetchone()
+                    digest = password_hash(password, row[3] if row else bytes(16))
+                    valid = bool(row and hmac.compare_digest(row[4], digest))
+                    account = dict(name=row[0], role=row[1], team=row[2]) if row else {}
+                if not valid or account.get("role") not in (*MEMBER_ROLES, "admin"):
                     self.reply(401, {"error": "账号或密码有误"})
                     return
                 token = secrets.token_urlsafe(32)
-                SESSIONS[token] = dict(username=username, role=account["role"],
-                                       team=account.get("team"), expires=time.monotonic() + 28800)
-                self.reply(200, {"token": token, "team": account.get("team")})
+                member = dict(username=username, name=account.get("name", username),
+                              role=account["role"], team=account.get("team"))
+                SESSIONS[token] = dict(member, expires=time.monotonic() + 28800)
+                self.reply(200, dict(member, token=token))
                 return
             if self.path == "/logout":
                 SESSIONS.pop(self.headers.get("Authorization", "").removeprefix("Bearer "), None)
                 self.reply(200, {})
                 return
             session = self.session()
+            if self.path == "/accounts":
+                if session.get("role") != "admin":
+                    self.reply(403, {"error": "仅管理员可以创建账号"})
+                    return
+                username = data["username"].strip().lower()
+                name, member_role, password = data["name"].strip(), data["role"], data["password"]
+                team = data.get("team") if member_role == "team" else None
+                if not (1 <= len(username) <= 64 and all(c.isalnum() or c in "._-@" for c in username)
+                        and 1 <= len(name) <= 80 and 8 <= len(password) <= 256
+                        and member_role in MEMBER_ROLES and (member_role != "team" or team in TEAMS)):
+                    raise ValueError("请检查账号资料、角色和密码长度")
+                if username in ACCOUNTS:
+                    raise ValueError("此账号已存在")
+                salt = secrets.token_bytes(16)
+                try:
+                    with sqlite3.connect(DB) as db:
+                        db.execute("INSERT INTO accounts VALUES (?, ?, ?, ?, ?, ?)",
+                                   (username, name, member_role, team, salt, password_hash(password, salt)))
+                except sqlite3.IntegrityError:
+                    raise ValueError("此账号已存在")
+                self.reply(201, {"username": username})
+                return
             if self.path == "/update":
                 role = session.get("role")
                 action = data["action"]
