@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
-DB = ROOT / "orders.sqlite3"
+DB = Path(os.environ.get("CLEANING_DB_PATH", str(ROOT / "orders.sqlite3")))
 ACCOUNTS = json.loads(os.environ.get("CLEANING_ACCOUNTS", "{}"))
 if os.environ.get("CLEANING_ADMIN_PASSWORD"):
     ACCOUNTS[os.environ.get("CLEANING_ADMIN_USER", "admin").lower()] = {
@@ -255,6 +255,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer(("127.0.0.1", 8765), Handler)
-    print("http://127.0.0.1:8765", flush=True)
+    host = os.environ.get("CLEANING_HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", "8765"))
+    server = ThreadingHTTPServer((host, port), Handler)
+    print(f"Listening on {host}:{server.server_port}", flush=True)
     server.serve_forever()

@@ -11,7 +11,7 @@ main{max-width:1540px}.order-table{overflow:auto;background:#fff;border:1px soli
 .access-slot{display:grid;gap:7px;min-width:0}.access-slot-title{font-weight:600}.access-controls{display:grid;grid-template-columns:minmax(128px,1fr) minmax(94px,auto);gap:8px}.access-controls>*{min-width:0;width:100%;font-weight:600}.access-calendar{display:block;position:relative}.access-calendar output{display:block;padding:10px;border:1px solid #b7cbc9;border-radius:8px;background:white;white-space:nowrap}.access-calendar input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}.access-calendar:focus-within output{outline:2px solid #007965}.access-calendar input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
 </style>
 <header><strong id="brand">清洁调度台</strong><nav id="nav" aria-label="主导航"></nav><div id="language" aria-label="Language"><button type="button" data-lang="CN" aria-label="中文">CN</button> <button type="button" data-lang="EN" aria-label="English">EN</button></div></header>
-<main><h1 id="heading"></h1><section id="surface"></section><p id="message" role="status"></p></main>
+<main><h1 id="heading"></h1><p id="pagesNotice" class="panel" hidden></p><section id="surface"></section><p id="message" role="status"></p></main>
 <dialog id="editor"><form id="editForm"><h2 id="editTitle"></h2><div id="editFields" class="grid"></div><button class="primary" id="saveEdit">保存</button> <button type="button" id="close">取消</button></form></dialog>
 <script>
 const roles={ops:'后勤调度',tenant:'租客下单',cmSubmit:'CM 下单',cm:'CM 工作台',team:'清洁团队',viewer:'HO／销售',ho:'HO',sales:'销售',admin:'账号管理',login:'登录'};
@@ -22,7 +22,10 @@ const teams=['北区清洁组','南区清洁组'];
 const statuses=['待派单','已排班','清洁中','待验收','已完成','待返工'];
 const $=id=>document.getElementById(id);
 const html=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pagesPreview=location.hostname.endsWith(".github.io");
+const pagesMessage="此 GitHub Pages 页面仅供预览。请使用管理员提供的正式网址提交订单或登录。";
 const translations={
+  "此 GitHub Pages 页面仅供预览。请使用管理员提供的正式网址提交订单或登录。": "This GitHub Pages site is a preview. Use the live site address provided by your administrator to submit orders or log in.",
   "清洁调度台": "Cleaning Dispatch",
   "后勤调度": "Dispatch",
   "租客下单": "Tenant Order",
@@ -277,6 +280,7 @@ const teamContacts={'北区清洁组':'0412 345 601（演示）','南区清洁�
 const addressKey=value=>String(value??'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 let role='tenant', member, orders=[], ownId, activeTeam=teams[0];
 async function api(path, body) {
+  if(pagesPreview)throw Error(pagesMessage);
   const headers=sessions[role]?.token?{Authorization:'Bearer '+sessions[role].token}:{};
   const isOrder=path==='/orders'&&body;
   let response;
@@ -300,6 +304,7 @@ function toast(text){$('message').textContent=t(text);}
 async function refresh(){if(!internalRoles.includes(role)||!sessions[role])return;const requestedRole=role;try {const result=await api('/orders');if(role!==requestedRole||!sessions[role])return;orders=result;if(document.activeElement?.dataset.filter!=='address')renderList();} catch(e){toast(e.message);}}
 function render(){
   syncLanguage();
+  if(pagesPreview){$('pagesNotice').hidden=false;$('pagesNotice').textContent=t(pagesMessage);}
   $('heading').textContent=t(roles[role]||'清洁调度台');
   $('nav').innerHTML=['tenant','cmSubmit','login'].map(key=>'<button data-role="'+key+'" aria-pressed="'+(role===key)+'">' +t(key==='login'&&member?'工作台':roles[key])+'</button>').join('');
   if(role==='login'){
@@ -307,6 +312,7 @@ function render(){
     $('login').onsubmit=async e=>{
       e.preventDefault();
       const button=e.currentTarget.querySelector('button');
+      if(pagesPreview){toast(pagesMessage);return;}
       button.disabled=true;
       try{
         member=await api('/login',Object.fromEntries(new FormData(e.currentTarget)));
@@ -389,6 +395,7 @@ async function loadMembers(){
 async function submit(e){
   e.preventDefault();
   const form=e.currentTarget, button=form.querySelector('button');
+  if(pagesPreview){toast(pagesMessage);return;}
   button.disabled=true;
   try {
     const data=formData(form); data.role=role==='tenant'?'tenant':'cm';
