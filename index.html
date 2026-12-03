@@ -674,11 +674,17 @@ function orderTable(items){
       o.receipt?'<details><summary>'+t('付款截图')+'</summary><img alt="'+t('付款截图')+'" src="'+html(o.receipt)+'"></details>':'';
     const inspection=(o.inspectionCount||o.inspectionPhotos?.length)?
       '<button type="button" data-inspection="'+o.id+'">'+t('查房照片')+'</button>':'';
+    const dispatchActions=[
+      ...(['待派单','待返工','已排班'].includes(o.status)?[['派工',o.team?'改派／改期':'派工']]:[]),
+      ...(o.status==='已排班'?[['到场开工']]:o.status==='清洁中'?[['提交完工']]:[]),
+      ...(inspectionTypes.includes(o.type)&&['待验收','已完成'].includes(o.status)?[['上传查房照片']]:[]),
+      ...(o.status==='待验收'?[['验收通过'],['要求返工']]:[]),
+      ['更新异常']
+    ];
     const actions=role==='ops'?
-      (['待派单','待返工','已排班'].includes(o.status)?action(o,'派工',o.team?'改派／改期':'派工'):'')+
-      (o.status==='已排班'?action(o,'到场开工'):o.status==='清洁中'?action(o,'提交完工'):'')+
-      (inspectionTypes.includes(o.type)&&['待验收','已完成'].includes(o.status)?action(o,'上传查房照片'):'')+
-      (o.status==='待验收'?action(o,'验收通过')+action(o,'要求返工'):'')+action(o,'更新异常'):
+      '<select class="cm-actions" data-order-actions="'+html(o.id)+'" aria-label="'+t('操作')+' #'+html(o.id)+'">'+
+      '<option value="">'+t('操作')+'</option>'+
+      dispatchActions.map(([name,label=name])=>'<option value="'+html(name)+'">'+html(t(label))+'</option>').join('')+'</select>':
       role==='cm'&&o.role==='tenant'?
       '<select class="cm-actions" data-order-actions="'+html(o.id)+'" aria-label="'+t('补充操作')+' #'+html(o.id)+'">'+
       opts(['填写钥匙交接','添加 CM 备注'],t('补充操作'))+'</select>':'';
@@ -698,7 +704,7 @@ function orderTable(items){
       (showTeam?cell(html(t(o.keyPickup)))+cell(html(o.keyNote),'notes-cell')+
         cell(html(t(o.keyReturn)))+cell(html(o.keyReturnNote),'notes-cell'):'')+
       (['ops','tenant'].includes(role)?cell(receipt):'')+
-      (inspectionViewRoles.includes(role)?cell(inspection):'')+(role==='cm'?cell(cmOrderActions,'cm-actions-cell'):'')+(showActions?cell(actions,role==='cm'?'cm-actions-cell':'table-actions'):'')+'</tr>';
+      (inspectionViewRoles.includes(role)?cell(inspection):'')+(role==='cm'?cell(cmOrderActions,'cm-actions-cell'):'')+(showActions?cell(actions,'cm-actions-cell'):'')+'</tr>';
   });
   return '<div class="order-table" role="region" aria-label="'+t('清洁订单列表，可上下左右滚动')+'" tabindex="0"><table aria-label="'+t('清洁订单')+'"><thead><tr>'+
     '<th scope="col" aria-sort="'+checkoutDirection+'">'+t('可进场')+' <button type="button" id="checkoutSort" aria-label="'+t('切换可进场时间排序')+'">' +t(checkoutDirection==='ascending'?'升序 ↑':'降序 ↓')+'</button></th>'+
