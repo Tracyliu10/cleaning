@@ -32,6 +32,8 @@ const html=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt
 const pagesPreview=location.hostname.endsWith(".github.io");
 const pagesMessage="此 GitHub Pages 页面仅供预览。请使用管理员提供的正式网址提交订单或登录。";
 const translations={
+  "正在上传查房照片…": "Uploading inspection photos…",
+  "正在加载照片…": "Loading photo…",
   "下一位住客入住时间（选填）": "Next Guest Check-in (optional)",
   "上一张": "Previous Photo",
   "下一张": "Next Photo",
@@ -334,6 +336,7 @@ const filters={};
 let checkoutDirection='ascending';
 const sessions={};
 const internalRoles=['ops','viewer','team','cm','ho','sales'];
+const inspectionViewRoles=['ops','cm','ho','sales','viewer'];
 const memberRoles=['cm','ops','team','ho','sales'];
 const addressKey=value=>String(value??'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 let role='tenant', member, orders=[], ownId, activeTeam=teams[0];
@@ -360,12 +363,13 @@ async function api(path, body) {
 }
 function toast(text){$('message').textContent=t(text);}
 let orderLoadError=false;
+let orderRefreshId=0;
 async function refresh(){
   if(!internalRoles.includes(role)||!sessions[role])return;
-  const requestedRole=role, session=sessions[role];
+  const requestedRole=role, session=sessions[role], requestId=++orderRefreshId;
   try{
     const [result,availableTeams]=await Promise.all([api('/orders'),api('/teams')]);
-    if(role!==requestedRole||sessions[role]!==session)return;
+    if(role!==requestedRole||sessions[role]!==session||requestId!==orderRefreshId)return;
     if(!Array.isArray(result)||!Array.isArray(availableTeams))throw Error('订单加载失败，请重试。');
     teams=availableTeams;
     orders=result;
@@ -373,7 +377,7 @@ async function refresh(){
     orderLoadError=false;
     if(document.activeElement?.dataset.filter!=='address')renderList();
   }catch(error){
-    if(role!==requestedRole||sessions[role]!==session)return;
+    if(role!==requestedRole||sessions[role]!==session||requestId!==orderRefreshId)return;
     orderLoadError=true;renderList();toast(error.message);
   }
 }
@@ -570,6 +574,7 @@ function issue(o){
 }
 function renderList(){
   if(!$('list'))return;
+  const scrollLeft=$('list').querySelector('.order-table')?.scrollLeft||0;
   let visible=orders.filter(o=>role==='tenant'?o.id===ownId:role==='team'?o.team===activeTeam:true);
   const internal=internalRoles.includes(role);
   if(internal) visible=visible.filter(o=>Object.entries(filters).every(([k,v])=>!v||(k==='address'?addressKey(o.property).includes(addressKey(v)):k==='from'?(o.start||o.checkout).slice(0,10)>=v:k==='to'?(o.start||o.checkout).slice(0,10)<=v:o[k]===v)));
@@ -582,6 +587,8 @@ function renderList(){
   $('list').innerHTML=controls+(internal?'<div class="stats">'+types.map(stat).join('')+'</div>':'')+
     (invalidDates?'<div class="panel">'+t('结束日期须等于或晚于起始日期')+'</div>':visible.length?orderTable(visible):orderLoadError&&internal?'<div class="panel">'+t('订单加载失败，请重试。')+' <button type="button" id="retryOrders">'+t('重试')+'</button></div>':'<div class="panel">'+t('暂无符合条件的订单')+'</div>');
   if($('retryOrders'))$('retryOrders').onclick=refresh;
+  const table=$('list').querySelector('.order-table');
+  if(table)table.scrollLeft=scrollLeft;
   for(const el of document.querySelectorAll('[data-filter]')){
     el.value=filters[el.dataset.filter]||'';el.onchange=()=>{const error=validateDate(el);if(error){toast(error);return;}filters[el.dataset.filter]=el.value.trim();toast('');renderList();};
   }
@@ -618,7 +625,7 @@ function orderTable(items){
   columns.push('备注','下次入住');
   if(showTeam)columns.push('取钥匙方式','取钥匙备注','还钥匙方式','还钥匙备注');
   if(['ops','tenant'].includes(role))columns.push('付款截图');
-  if(['ops','cm'].includes(role))columns.push('查房照片');
+  if(inspectionViewRoles.includes(role))columns.push('查房照片');
   if(showActions)columns.push('操作');
   const rows=[...items].sort((a,b)=>{
     const result=(a.checkout||'').localeCompare(b.checkout||'');
@@ -654,7 +661,7 @@ function orderTable(items){
       (showTeam?cell(html(t(o.keyPickup)))+cell(html(o.keyNote),'notes-cell')+
         cell(html(t(o.keyReturn)))+cell(html(o.keyReturnNote),'notes-cell'):'')+
       (['ops','tenant'].includes(role)?cell(receipt):'')+
-      (['ops','cm'].includes(role)?cell(inspection):'')+(showActions?cell(actions,'table-actions'):'')+'</tr>';
+      (inspectionViewRoles.includes(role)?cell(inspection):'')+(showActions?cell(actions,'table-actions'):'')+'</tr>';
   });
   return '<div class="order-table" role="region" aria-label="'+t('清洁订单列表，可横向滚动')+'" tabindex="0"><table aria-label="'+t('清洁订单')+'"><thead><tr>'+
     '<th scope="col" aria-sort="'+checkoutDirection+'">'+t('可进场')+' <button type="button" id="checkoutSort" aria-label="'+t('切换可进场时间排序')+'">' +t(checkoutDirection==='ascending'?'升序 ↑':'降序 ↓')+'</button></th>'+
@@ -689,16 +696,12 @@ function inspectionFile(photo){
 async function viewInspection(id){
   const session=sessions[role];
   try{
-    const result=await api('/inspections/'+encodeURIComponent(id));
-    if(!['ops','cm'].includes(role)||sessions[role]!==session||$('editor').open)return;
-    const originals=result.photos.map(inspectionFile);
+    const order=orders.find(item=>item.id===Number(id));
+    const count=order?.inspectionCount||order?.inspectionPhotos?.length||0;
+    if(!inspectionViewRoles.includes(role)||!session||$('editor').open)return;
+    if(!count)throw Error('无法读取查房照片');
+    const photos=new Map();
     $('editTitle').textContent=t('查房照片');
-    if(!originals.length)throw Error('无法读取查房照片');
-    const photos=originals.map(({file,extension},index)=>{
-      const url=URL.createObjectURL(file);
-      inspectionUrls.push(url);
-      return {url,filename:'inspection-'+html(id)+'-'+(index+1)+'.'+extension};
-    });
     $('editFields').innerHTML='<div class="inspection-gallery">'+
       '<div class="inspection-toolbar"><button type="button" id="previousPhoto">'+t('上一张')+'</button>'+
       '<output id="photoPosition" aria-live="polite"></output><button type="button" id="nextPhoto">'+t('下一张')+'</button>'+
@@ -713,28 +716,56 @@ async function viewInspection(id){
       zoom.setAttribute('aria-pressed',String(expanded));
       zoom.textContent=t(expanded?'适应窗口':'放大');
     };
-    const showPhoto=()=>{
-      const photo=photos[position];
-      $('inspectionImage').src=photo.url;
-      $('inspectionImage').alt=t('查房照片')+' '+(position+1);
-      $('photoPosition').textContent=(position+1)+' / '+photos.length;
-      $('openOriginal').href=photo.url;
-      $('downloadOriginal').href=photo.url;
-      $('downloadOriginal').download=photo.filename;
+    let viewRequest=0;
+    const showPhoto=async()=>{
+      const index=position, request=++viewRequest;
+      $('photoPosition').textContent=(index+1)+' / '+count;
       zoomTo(false);viewport.scrollLeft=0;viewport.scrollTop=0;
+      $('inspectionImage').removeAttribute('src');
+      $('openOriginal').removeAttribute('href');
+      $('downloadOriginal').removeAttribute('href');
+      $('editFeedback').textContent=t('正在加载照片…');
+      try{
+        let photo=photos.get(index);
+        if(!photo){
+          const response=await api('/inspections/'+encodeURIComponent(id)+'?index='+index);
+          if(!$('editor').open||viewRequest!==request||sessions[role]!==session)return;
+          const {file,extension}=inspectionFile(response.photo??response.photos?.[index]);
+          const url=URL.createObjectURL(file);
+          inspectionUrls.push(url);
+          photo={url,filename:'inspection-'+html(id)+'-'+(index+1)+'.'+extension};
+          photos.set(index,photo);
+        }
+        $('inspectionImage').src=photo.url;
+        $('inspectionImage').alt=t('查房照片')+' '+(index+1);
+        $('openOriginal').href=photo.url;
+        $('downloadOriginal').href=photo.url;
+        $('downloadOriginal').download=photo.filename;
+        $('editFeedback').textContent='';
+      }catch(error){
+        if($('editor').open&&viewRequest===request){
+          const feedback=$('editFeedback');
+          feedback.textContent=t(error.message);
+          const retry=document.createElement('button');
+          retry.type='button';
+          retry.textContent=t('重试');
+          retry.onclick=showPhoto;
+          feedback.append(' ',retry);
+        }
+      }
     };
-    const navigate=step=>{position=(position+step+photos.length)%photos.length;showPhoto();};
-    $('previousPhoto').disabled=photos.length<2;
-    $('nextPhoto').disabled=photos.length<2;
+    const navigate=step=>{position=(position+step+count)%count;showPhoto();};
+    $('previousPhoto').disabled=count<2;
+    $('nextPhoto').disabled=count<2;
     $('previousPhoto').onclick=()=>navigate(-1);
     $('nextPhoto').onclick=()=>navigate(1);
     zoom.onclick=()=>zoomTo(zoom.getAttribute('aria-pressed')!=='true');
-    showPhoto();
     $('editFeedback').textContent='';
     $('saveEdit').hidden=true;
     $('editForm').onsubmit=event=>event.preventDefault();
     $('editor').classList.add('inspection-view');
     $('editor').showModal();
+    showPhoto();
   }catch(error){toast(error.message);}
 }
 $('surface').addEventListener('click',async e=>{
@@ -780,11 +811,20 @@ $('surface').addEventListener('click',async e=>{
         if(action==='上传查房照片'){
           const files=[...form.elements.photoFiles.files];
           if(files.length>12||files.reduce((size,file)=>size+file.size,0)>5_000_000)throw Error('每单查房照片最多 12 张，合计不超过 5 MB');
+          $('editFeedback').textContent=t('正在上传查房照片…');
           delete data.photoFiles;
           data.photos=await Promise.all(files.map(readImage));
         }
-        await api('/update',{...payload,...data});
-        $('editor').close();await refresh();
+        const result=await api('/update',{...payload,...data});
+        $('editor').close();
+        if(action==='上传查房照片'){
+          const current=orders.find(item=>item.id===Number(id));
+          if(current)current.inspectionCount=result.inspectionCount;
+          orderRefreshId++;
+          renderList();
+        }else{
+          await refresh();
+        }
         const confirmation={'添加 CM 备注':'CM 备注已保存','填写钥匙交接':'钥匙交接已保存','上传查房照片':'查房照片已上传'}[action];
         if(confirmation)toast(confirmation);
       }catch(error){

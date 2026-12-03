@@ -9,7 +9,7 @@ from datetime import datetime, time as clock_time, timezone
 from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get("CLEANING_DB_PATH", str(ROOT / "orders.sqlite3")))
@@ -19,6 +19,7 @@ if os.environ.get("CLEANING_ADMIN_PASSWORD"):
         "role": "admin", "password": os.environ["CLEANING_ADMIN_PASSWORD"]
     }
 MEMBER_ROLES = ("cm", "ops", "team", "ho", "sales", "viewer")
+INSPECTION_VIEW_ROLES = ("ops", "cm", "ho", "sales", "viewer")
 SESSIONS = {}
 
 
@@ -57,6 +58,38 @@ with sqlite3.connect(DB) as db:
     db.execute("CREATE TABLE IF NOT EXISTS teams (name TEXT PRIMARY KEY COLLATE NOCASE)")
     db.executemany("INSERT OR IGNORE INTO teams(name) VALUES (?)", ((team,) for team in TEAMS))
 
+    db.execute("""CREATE TABLE IF NOT EXISTS inspection_photos (
+        order_id INTEGER NOT NULL, position INTEGER NOT NULL, photo TEXT NOT NULL,
+        PRIMARY KEY (order_id, position)
+    )""")
+    for order_id, body in db.execute("SELECT id, body FROM orders WHERE instr(body, ?) > 0",
+                                     ('"inspectionPhotos":',)):
+        order = json.loads(body)
+        photos = order.pop("inspectionPhotos", None)
+        if photos is None:
+            continue
+        db.executemany("INSERT INTO inspection_photos VALUES (?, ?, ?)",
+                       ((order_id, index, photo) for index, photo in enumerate(photos)))
+        db.execute("UPDATE orders SET body = ? WHERE id = ?", (json.dumps(order), order_id))
+
+
+def add_inspection_photos(db, order_id, order, photos):
+    if order["type"] not in INSPECTION_TYPES or order["status"] not in ("待验收", "已完成"):
+        raise ValueError("当前状态无法执行这项操作")
+    if (not isinstance(photos, list) or not photos or len(photos) > 12
+            or any(not isinstance(photo, str) or not photo.startswith(
+                ("data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,"))
+                   for photo in photos)):
+        raise ValueError("请上传 PNG、JPEG 或 WebP 查房照片")
+    count, size = db.execute("SELECT count(*), coalesce(sum(length(photo)), 0) "
+                             "FROM inspection_photos WHERE order_id = ?", (order_id,)).fetchone()
+    if count + len(photos) > 12 or size + sum(map(len, photos)) > 6_700_000:
+        raise ValueError("每单查房照片最多 12 张，合计不超过 5 MB")
+    db.executemany("INSERT INTO inspection_photos VALUES (?, ?, ?)",
+                   ((order_id, index, photo) for index, photo in enumerate(photos, count)))
+    order["history"].append({"action": "上传查房照片", "at": datetime.now(timezone.utc).isoformat()})
+    return count + len(photos)
+
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self, status, content, kind="application/json"):
@@ -90,17 +123,28 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, [name for (name,) in db.execute("SELECT name FROM teams ORDER BY name")])
         elif path.startswith(("/receipts/", "/inspections/")):
             is_inspection = path.startswith("/inspections/")
-            allowed = ("ops", "cm") if is_inspection else ("ops",)
+            allowed = INSPECTION_VIEW_ROLES if is_inspection else ("ops",)
             if self.session().get("role") not in allowed:
                 self.reply(403, {"error": "当前账号无权执行此操作"})
                 return
+            order_id = path.rsplit("/", 1)[-1]
             with sqlite3.connect(DB) as db:
-                row = db.execute("SELECT body FROM orders WHERE id = ?", (path.split("/")[-1],)).fetchone()
-            order = json.loads(row[0]) if row else {}
-            if is_inspection and order.get("inspectionPhotos"):
-                self.reply(200, {"photos": order["inspectionPhotos"]})
-                return
-            receipt = order.get("receipt") if path.startswith("/receipts/") else None
+                if is_inspection:
+                    index = parse_qs(urlsplit(self.path).query).get("index", ["0"])[0]
+                    if not index.isascii() or not index.isdigit() or len(index) > 2:
+                        self.reply(400, {"error": "请检查输入"})
+                        return
+                    row = db.execute("SELECT photo FROM inspection_photos WHERE order_id = ? AND position = ?",
+                                     (order_id, int(index))).fetchone()
+                    if row:
+                        count = db.execute("SELECT count(*) FROM inspection_photos WHERE order_id = ?",
+                                           (order_id,)).fetchone()[0]
+                        self.reply(200, {"photo": row[0], "count": count})
+                    else:
+                        self.reply(404, {"error": "页面不存在"})
+                    return
+                row = db.execute("SELECT body FROM orders WHERE id = ?", (order_id,)).fetchone()
+            receipt = json.loads(row[0]).get("receipt") if row else None
             if receipt:
                 self.reply(200, {"receipt": receipt})
             else:
@@ -122,6 +166,7 @@ class Handler(BaseHTTPRequestHandler):
             with sqlite3.connect(DB) as db:
                 orders = [dict(json.loads(body), id=id) for id, body in
                           db.execute("SELECT id, body FROM orders ORDER BY id DESC")]
+                photo_counts = dict(db.execute("SELECT order_id, count(*) FROM inspection_photos GROUP BY order_id")) if role in INSPECTION_VIEW_ROLES else {}
             if role == "team":
                 orders = [order for order in orders if order["team"] == session["team"]]
             contacts = {}
@@ -134,9 +179,8 @@ class Handler(BaseHTTPRequestHandler):
                         contacts.setdefault(team, []).append({"name": name, "phone": phone})
             for order in orders:
                 order["cleanerContacts"] = contacts.get(order["team"], [])
-                photos = order.pop("inspectionPhotos", [])
-                if role in ("ops", "cm"):
-                    order["inspectionCount"] = len(photos)
+                if role in INSPECTION_VIEW_ROLES:
+                    order["inspectionCount"] = photo_counts.get(order["id"], 0)
                 receipt = order.pop("receipt", None)
                 if role == "ops":
                     order["hasReceipt"] = bool(receipt)
@@ -250,6 +294,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(403, {"error": "当前账号无权执行此操作"})
                     return
                 data["author"] = session["username"]
+            inspection_count = None
             with sqlite3.connect(DB, isolation_level=None) as db:
                 db.execute("BEGIN IMMEDIATE")
                 if self.path == "/orders":
@@ -262,7 +307,10 @@ class Handler(BaseHTTPRequestHandler):
                     if not row:
                         raise ValueError("订单不存在")
                     order = json.loads(row[0])
-                    self.update_order(order, data)
+                    if data["action"] == "上传查房照片":
+                        inspection_count = add_inspection_photos(db, id, order, data.get("photos"))
+                    else:
+                        self.update_order(order, data)
                     if data["action"] == "派工":
                         for (body,) in db.execute("SELECT body FROM orders WHERE id != ?", (id,)):
                             other = json.loads(body)
@@ -274,7 +322,10 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     raise ValueError("操作不存在")
                 db.commit()
-            self.reply(200, {"id": id})
+            result = {"id": id}
+            if inspection_count is not None:
+                result["inspectionCount"] = inspection_count
+            self.reply(200, result)
         except sqlite3.IntegrityError:
             self.reply(409, {"error": "此团队已存在" if self.path == "/teams" else "此账号已存在"})
         except (ValueError, TypeError, KeyError, InvalidOperation) as exc:
@@ -317,17 +368,6 @@ class Handler(BaseHTTPRequestHandler):
         action = data["action"]
         if action == "填写钥匙交接" and order["role"] == "tenant":
             order.update(key_details(data))
-        elif action == "上传查房照片" and order["type"] in INSPECTION_TYPES and order["status"] in ("待验收", "已完成"):
-            photos = data.get("photos")
-            if (not isinstance(photos, list) or not photos or len(photos) > 12
-                    or any(not isinstance(photo, str) or not photo.startswith(
-                        ("data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,"))
-                           for photo in photos)):
-                raise ValueError("请上传 PNG、JPEG 或 WebP 查房照片")
-            existing = order.get("inspectionPhotos", [])
-            if len(existing) + len(photos) > 12 or sum(map(len, existing + photos)) > 6_700_000:
-                raise ValueError("每单查房照片最多 12 张，合计不超过 5 MB")
-            order["inspectionPhotos"] = existing + photos
         elif action == "添加 CM 备注" and order["role"] == "tenant":
             note = data["text"].strip()
             if not note or len(note) > 1000:
