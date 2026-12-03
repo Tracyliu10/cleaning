@@ -12,9 +12,14 @@ main{max-width:1540px}.order-table{overflow:auto;background:#fff;border:1px soli
 .login-panel{width:min(100%,420px);margin:0 auto;padding:24px}.login-panel .field+.field{margin-top:16px}#heading.login-title{text-align:center;margin-top:16px}#members li{margin-bottom:8px}#members li button{padding:5px 10px;margin-inline-start:8px}
 #editor.inspection-view{width:min(960px,94vw)}.inspection-photo{margin:0;min-width:0}.inspection-photo img{width:100%;height:190px;object-fit:contain;background:#f0f4f5}.inspection-photo figcaption{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:6px}.inspection-photo a{color:#006759;font-weight:600}
 #editor.inspection-view #editFields{display:block}.inspection-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:10px 0}.inspection-toolbar button{margin:0}.inspection-viewport{overflow:auto;max-height:65vh;background:#f0f4f5}.inspection-viewport img{display:block;margin:auto;max-width:100%;max-height:65vh;object-fit:contain}.inspection-viewport.enlarged img{max-width:none;max-height:none;min-width:150%;height:auto}.order-table th,.order-table td{min-width:105px}.order-table tr>:first-child{width:174px;min-width:174px;max-width:174px;z-index:2}.order-table tr>:nth-child(2){position:sticky;left:174px;min-width:185px;z-index:1;background:#fff;box-shadow:1px 0 #d6e3e2}.order-table thead tr>:first-child{white-space:normal}.order-table thead tr>:nth-child(2){background:#e1efeb}.order-table tbody tr:nth-child(even)>:nth-child(2){background:#f6faf9}@media(max-width:600px){.order-table tr>:first-child,.order-table tr>:nth-child(2){position:static}}
+.order-table{max-height:clamp(260px,65vh,760px)}
+.order-table thead th{position:sticky;top:0;z-index:3}
+.order-table thead tr>:first-child,.order-table thead tr>:nth-child(2){position:sticky;z-index:4}
+@media(max-width:600px){.order-table thead tr>:first-child,.order-table thead tr>:nth-child(2){left:auto}}
+header{padding-block:14px;gap:12px}.header-tools,.header-account{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.header-account[hidden]{display:none}.header-account{margin-inline-end:6px}.header-account span{font-weight:600}.header-account button{background:#194244;color:#fff;border-color:#527171;padding:6px 10px}.workbench{padding-block-start:18px}.workbench #heading{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.workbench .order-table{max-height:clamp(260px,72vh,860px)}.workbench .stat{padding:10px 16px}
 </style>
-<header><strong id="brand">清洁调度台</strong><nav id="nav" aria-label="主导航"></nav><div id="language" aria-label="Language"><button type="button" data-lang="CN" aria-label="中文">CN</button> <button type="button" data-lang="EN" aria-label="English">EN</button></div></header>
-<main><h1 id="heading"></h1><p id="pagesNotice" class="panel" hidden></p><section id="surface"></section><p id="message" role="status"></p></main>
+<header><strong id="brand">清洁调度台</strong><nav id="nav" aria-label="主导航"></nav><div class="header-tools"><div id="headerAccount" class="header-account" hidden><span id="headerRole"></span><button type="button" id="logout"></button></div><div id="language" aria-label="Language"><button type="button" data-lang="CN" aria-label="中文">CN</button> <button type="button" data-lang="EN" aria-label="English">EN</button></div></div></header>
+<main id="main"><h1 id="heading"></h1><p id="pagesNotice" class="panel" hidden></p><section id="surface"></section><p id="message" role="status"></p></main>
 <dialog id="editor"><form id="editForm"><h2 id="editTitle"></h2><div id="editFields" class="grid"></div><p id="editFeedback" class="issue" role="status"></p><button class="primary" id="saveEdit">保存</button> <button type="button" id="close">取消</button></form></dialog>
 <script>
 const roles={ops:'后勤调度',tenant:'租客下单',cmSubmit:'CM 下单',cm:'CM 工作台',team:'清洁团队',viewer:'HO／销售',ho:'HO',sales:'销售',admin:'账号管理',login:'登录'};
@@ -32,6 +37,8 @@ const html=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt
 const pagesPreview=location.hostname.endsWith(".github.io");
 const pagesMessage="此 GitHub Pages 页面仅供预览。请使用管理员提供的正式网址提交订单或登录。";
 const translations={
+  "正在加载原图…": "Loading original…",
+  "浏览器阻止了新窗口，请使用下载原图。": "The browser blocked the new tab. Use Download Original instead.",
   "正在上传查房照片…": "Uploading inspection photos…",
   "正在加载照片…": "Loading photo…",
   "下一位住客入住时间（选填）": "Next Guest Check-in (optional)",
@@ -173,7 +180,7 @@ const translations={
   "切换可进场时间排序": "Change access time sort order",
   "升序 ↑": "Ascending ↑",
   "降序 ↓": "Descending ↓",
-  "清洁订单列表，可横向滚动": "Cleaning orders, scroll horizontally",
+  "清洁订单列表，可上下左右滚动": "Cleaning orders, scroll vertically or horizontally",
   "清洁订单": "Cleaning Orders",
   "开始": "Start",
   "结束": "End",
@@ -340,9 +347,9 @@ const inspectionViewRoles=['ops','cm','ho','sales','viewer'];
 const memberRoles=['cm','ops','team','ho','sales'];
 const addressKey=value=>String(value??'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 let role='tenant', member, orders=[], ownId, activeTeam=teams[0];
-async function api(path, body) {
+async function api(path, body, account=sessions[role]) {
   if(pagesPreview)throw Error(pagesMessage);
-  const headers=sessions[role]?.token?{Authorization:'Bearer '+sessions[role].token}:{};
+  const headers=account?.token?{Authorization:'Bearer '+account.token}:{};
   const isOrder=path==='/orders'&&body;
   let response;
   try{
@@ -415,10 +422,15 @@ function readImage(file){
 }
 function render(){
   syncLanguage();
+  $('main').classList.toggle('workbench',internalRoles.includes(role)||role==='admin');
+  $('headerAccount').hidden=!member;
+  $('headerRole').textContent=member?t(roles[member.role]):'';
+  $('logout').textContent=t('退出登录');
+  $('logout').onclick=logout;
   $('heading').classList.toggle('login-title',role==='login');
   if(pagesPreview){$('pagesNotice').hidden=false;$('pagesNotice').textContent=t(pagesMessage);}
   $('heading').textContent=t(roles[role]||'清洁调度台');
-  $('nav').innerHTML=['tenant','cmSubmit','login'].map(key=>'<button data-role="'+key+'" aria-pressed="'+(role===key)+'">' +t(key==='login'&&member?'工作台':roles[key])+'</button>').join('');
+  $('nav').innerHTML=['tenant','cmSubmit','login'].map(key=>'<button data-role="'+key+'" aria-pressed="'+((key==='login'&&member)?role===member.role:role===key)+'">' +t(key==='login'&&member?'工作台':roles[key])+'</button>').join('');
   if(role==='login'){
     $('surface').innerHTML='<div class="panel login-panel"><form id="login">'+field(t('账号'),'<input name="username" autocomplete="username" required>')+field(t('密码'),'<input name="password" type="password" autocomplete="current-password" required>')+'<button class="primary">'+t('登录')+'</button></form></div>';
     $('login').onsubmit=async e=>{
@@ -437,7 +449,7 @@ function render(){
     return;
   }
   if(role==='admin'){renderAdmin(editingAccount);return;}
-  $('surface').innerHTML=(sessions[role]?'<div class="panel"><button id="logout">'+t('退出登录')+'</button></div>':'')+(['tenant','cmSubmit'].includes(role)?'<div class="panel">'+(role==='cmSubmit'?'<p class="issue">'+t('急单必须发微信消息或打电话通知后勤。')+'</p>':'')+'<form id="newOrder"><div class="grid">'+
+  $('surface').innerHTML=(['tenant','cmSubmit'].includes(role)?'<div class="panel">'+(role==='cmSubmit'?'<p class="issue">'+t('急单必须发微信消息或打电话通知后勤。')+'</p>':'')+'<form id="newOrder"><div class="grid">'+
     field(t('订单类型'),'<select name="type">'+typeOptions(role==='tenant'?types.slice(0,1):types)+'</select>')+
     field(t('房源地址'),'<input name="property" required maxlength="240">')+
     field(t('区域'),'<input name="region" required maxlength="80">')+
@@ -449,7 +461,6 @@ function render(){
     '<div id="conditional" class="grid" style="display:contents"></div>'+
     field(t('备注（选填）'),'<textarea name="notes"'+(role==='tenant'?'':' placeholder="'+t('如退回中介，或新的入住安排')+'"')+'></textarea>')+
     '</div><button class="primary">'+t('提交订单')+'</button></form></div>':'')+'<div id="list"></div>';
-  if($('logout'))$('logout').onclick=logout;
   if($('newOrder')){
     const form=$('newOrder');
     const change=()=>{
@@ -467,14 +478,14 @@ function render(){
 }
 async function logout(){
   const account=member;
-  try{await api('/logout',{});}catch(error){toast(error.message);}
+  if(!account)return;
+  try{await api('/logout',{},account);}catch(error){toast(error.message);}
   delete sessions[account.role];member=null;editingAccount=null;orders=[];role='tenant';toast('');render();
 }
 let editingAccount=null;
 function renderAdmin(account=null){
   editingAccount=account;
-  $('surface').innerHTML='<div class="panel"><button id="logout">'+t('退出登录')+'</button></div>'+
-    '<div class="panel"><h2>'+t('创建清洁团队')+'</h2><form id="teamForm">'+
+  $('surface').innerHTML='<div class="panel"><h2>'+t('创建清洁团队')+'</h2><form id="teamForm">'+
     field(t('团队名称'),'<input name="name" maxlength="80" required>')+
     '<button class="primary">'+t('创建清洁团队')+'</button></form><div id="teamList"></div></div>'+
     '<div class="panel"><h2>'+t(account?'编辑账号':'创建成员账号')+'</h2><form id="accountForm"><div class="grid">'+
@@ -486,7 +497,6 @@ function renderAdmin(account=null){
     '<div id="accountPhone" hidden>'+field(t('电话号码'),'<input name="phone" type="tel" maxlength="40">')+'</div>'+
     '</div><button class="primary">'+t(account?'保存':'创建账号')+'</button>'+
     (account?' <button type="button" id="cancelAccount">'+t('取消')+'</button>':'')+'</form></div><div id="members"></div>';
-  $('logout').onclick=logout;
   const form=$('accountForm'), teamForm=$('teamForm');
   if(account){
     for(const key of ['name','username','role','team','phone'])form.elements[key].value=account[key]||'';
@@ -574,7 +584,9 @@ function issue(o){
 }
 function renderList(){
   if(!$('list'))return;
-  const scrollLeft=$('list').querySelector('.order-table')?.scrollLeft||0;
+  const previousTable=$('list').querySelector('.order-table');
+  const scrollLeft=previousTable?.scrollLeft||0;
+  const scrollTop=previousTable?.scrollTop||0;
   let visible=orders.filter(o=>role==='tenant'?o.id===ownId:role==='team'?o.team===activeTeam:true);
   const internal=internalRoles.includes(role);
   if(internal) visible=visible.filter(o=>Object.entries(filters).every(([k,v])=>!v||(k==='address'?addressKey(o.property).includes(addressKey(v)):k==='from'?(o.start||o.checkout).slice(0,10)>=v:k==='to'?(o.start||o.checkout).slice(0,10)<=v:o[k]===v)));
@@ -588,7 +600,10 @@ function renderList(){
     (invalidDates?'<div class="panel">'+t('结束日期须等于或晚于起始日期')+'</div>':visible.length?orderTable(visible):orderLoadError&&internal?'<div class="panel">'+t('订单加载失败，请重试。')+' <button type="button" id="retryOrders">'+t('重试')+'</button></div>':'<div class="panel">'+t('暂无符合条件的订单')+'</div>');
   if($('retryOrders'))$('retryOrders').onclick=refresh;
   const table=$('list').querySelector('.order-table');
-  if(table)table.scrollLeft=scrollLeft;
+  if(table){
+    table.scrollLeft=scrollLeft;
+    table.scrollTop=scrollTop;
+  }
   for(const el of document.querySelectorAll('[data-filter]')){
     el.value=filters[el.dataset.filter]||'';el.onchange=()=>{const error=validateDate(el);if(error){toast(error);return;}filters[el.dataset.filter]=el.value.trim();toast('');renderList();};
   }
@@ -663,7 +678,7 @@ function orderTable(items){
       (['ops','tenant'].includes(role)?cell(receipt):'')+
       (inspectionViewRoles.includes(role)?cell(inspection):'')+(showActions?cell(actions,'table-actions'):'')+'</tr>';
   });
-  return '<div class="order-table" role="region" aria-label="'+t('清洁订单列表，可横向滚动')+'" tabindex="0"><table aria-label="'+t('清洁订单')+'"><thead><tr>'+
+  return '<div class="order-table" role="region" aria-label="'+t('清洁订单列表，可上下左右滚动')+'" tabindex="0"><table aria-label="'+t('清洁订单')+'"><thead><tr>'+
     '<th scope="col" aria-sort="'+checkoutDirection+'">'+t('可进场')+' <button type="button" id="checkoutSort" aria-label="'+t('切换可进场时间排序')+'">' +t(checkoutDirection==='ascending'?'升序 ↑':'降序 ↓')+'</button></th>'+
     columns.map(title=>'<th scope="col">'+t(title)+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table></div>';
 }
@@ -693,6 +708,20 @@ function inspectionFile(photo){
   const bytes=Uint8Array.from(atob(match[2]),character=>character.charCodeAt(0));
   return {file:new Blob([bytes],{type:'image/'+extension}),extension};
 }
+async function loadInspectionFile(id,index,variant,token){
+  const path='/inspections/'+encodeURIComponent(id)+'?index='+index+'&variant='+variant;
+  const response=await fetch(path,{headers:{Authorization:'Bearer '+token}});
+  const type=(response.headers.get('content-type')||'').split(';')[0].toLowerCase();
+  if(response.ok&&['image/png','image/jpeg','image/webp'].includes(type)){
+    return {file:await response.blob(),extension:type.slice(6)};
+  }
+  if(type==='application/json'){
+    const data=await response.json();
+    if(response.ok)return inspectionFile(data.photo??data.photos?.[index]);
+    throw Error(data.error||'无法读取查房照片');
+  }
+  throw Error('无法读取查房照片');
+}
 async function viewInspection(id){
   const session=sessions[role];
   try{
@@ -700,15 +729,15 @@ async function viewInspection(id){
     const count=order?.inspectionCount||order?.inspectionPhotos?.length||0;
     if(!inspectionViewRoles.includes(role)||!session||$('editor').open)return;
     if(!count)throw Error('无法读取查房照片');
-    const photos=new Map();
+    const photos=new Map(), originals=new Map();
     $('editTitle').textContent=t('查房照片');
     $('editFields').innerHTML='<div class="inspection-gallery">'+
       '<div class="inspection-toolbar"><button type="button" id="previousPhoto">'+t('上一张')+'</button>'+
       '<output id="photoPosition" aria-live="polite"></output><button type="button" id="nextPhoto">'+t('下一张')+'</button>'+
       '<button type="button" id="zoomPhoto" aria-pressed="false">'+t('放大')+'</button></div>'+
       '<div id="inspectionViewport" class="inspection-viewport" tabindex="0"><img id="inspectionImage" alt=""></div>'+
-      '<div class="inspection-toolbar"><a id="openOriginal" target="_blank" rel="noopener">'+t('打开原图')+'</a>'+
-      '<a id="downloadOriginal">'+t('下载原图')+'</a></div></div>';
+      '<div class="inspection-toolbar"><button type="button" id="openOriginal">'+t('打开原图')+'</button>'+
+      '<button type="button" id="downloadOriginal">'+t('下载原图')+'</button></div></div>';
     let position=0;
     const viewport=$('inspectionViewport'),zoom=$('zoomPhoto');
     const zoomTo=expanded=>{
@@ -717,33 +746,32 @@ async function viewInspection(id){
       zoom.textContent=t(expanded?'适应窗口':'放大');
     };
     let viewRequest=0;
+    const galleryOpen=()=> $('editor').open&&$('inspectionViewport')===viewport&&sessions[role]===session;
+    const loadPhoto=async(index,variant,cache)=>{
+      if(cache.has(index))return cache.get(index);
+      const {file,extension}=await loadInspectionFile(id,index,variant,session.token);
+      if(!galleryOpen())return null;
+      if(cache.has(index))return cache.get(index);
+      const url=URL.createObjectURL(file);
+      inspectionUrls.push(url);
+      const photo={url,filename:'inspection-'+id+'-'+(index+1)+'.'+extension};
+      cache.set(index,photo);
+      return photo;
+    };
     const showPhoto=async()=>{
       const index=position, request=++viewRequest;
       $('photoPosition').textContent=(index+1)+' / '+count;
       zoomTo(false);viewport.scrollLeft=0;viewport.scrollTop=0;
       $('inspectionImage').removeAttribute('src');
-      $('openOriginal').removeAttribute('href');
-      $('downloadOriginal').removeAttribute('href');
       $('editFeedback').textContent=t('正在加载照片…');
       try{
-        let photo=photos.get(index);
-        if(!photo){
-          const response=await api('/inspections/'+encodeURIComponent(id)+'?index='+index);
-          if(!$('editor').open||viewRequest!==request||sessions[role]!==session)return;
-          const {file,extension}=inspectionFile(response.photo??response.photos?.[index]);
-          const url=URL.createObjectURL(file);
-          inspectionUrls.push(url);
-          photo={url,filename:'inspection-'+html(id)+'-'+(index+1)+'.'+extension};
-          photos.set(index,photo);
-        }
-        $('inspectionImage').src=photo.url;
+        const photo=await loadPhoto(index,'preview',photos);
+        if(!photo||!galleryOpen()||viewRequest!==request)return;
+        if(zoom.getAttribute('aria-pressed')!=='true')$('inspectionImage').src=photo.url;
         $('inspectionImage').alt=t('查房照片')+' '+(index+1);
-        $('openOriginal').href=photo.url;
-        $('downloadOriginal').href=photo.url;
-        $('downloadOriginal').download=photo.filename;
         $('editFeedback').textContent='';
       }catch(error){
-        if($('editor').open&&viewRequest===request){
+        if(galleryOpen()&&viewRequest===request){
           const feedback=$('editFeedback');
           feedback.textContent=t(error.message);
           const retry=document.createElement('button');
@@ -759,7 +787,39 @@ async function viewInspection(id){
     $('nextPhoto').disabled=count<2;
     $('previousPhoto').onclick=()=>navigate(-1);
     $('nextPhoto').onclick=()=>navigate(1);
-    zoom.onclick=()=>zoomTo(zoom.getAttribute('aria-pressed')!=='true');
+    const useOriginal=async(mode)=>{
+      const index=position, request=viewRequest;
+      const popup=mode==='open'?window.open('about:blank','_blank'):null;
+      if(mode==='open'&&!popup){$('editFeedback').textContent=t('浏览器阻止了新窗口，请使用下载原图。');return;}
+      if(popup){popup.opener=null;popup.document.body.textContent=t('正在加载原图…');}
+      $('editFeedback').textContent=t('正在加载原图…');
+      try{
+        const original=await loadPhoto(index,'original',originals);
+        if(!original||!galleryOpen()){popup?.close();return;}
+        if(popup)popup.location.replace(original.url);
+        if(mode==='download'){
+          const link=document.createElement('a');
+          link.href=original.url;link.download=original.filename;link.click();
+        }
+        if(viewRequest===request){
+          if(mode==='zoom'){$('inspectionImage').src=original.url;zoomTo(true);}
+          $('editFeedback').textContent='';
+        }
+      }catch(error){
+        popup?.close();
+        if(galleryOpen()&&viewRequest===request)$('editFeedback').textContent=t(error.message);
+      }
+    };
+    $('openOriginal').onclick=()=>useOriginal('open');
+    $('downloadOriginal').onclick=()=>useOriginal('download');
+    zoom.onclick=()=>{
+      if(zoom.getAttribute('aria-pressed')==='true'){
+        zoomTo(false);
+        if(photos.has(position))$('inspectionImage').src=photos.get(position).url;
+      }else{
+        useOriginal('zoom');
+      }
+    };
     $('editFeedback').textContent='';
     $('saveEdit').hidden=true;
     $('editForm').onsubmit=event=>event.preventDefault();
