@@ -18,6 +18,7 @@ main{max-width:1540px}.order-table{overflow:auto;background:#fff;border:1px soli
 @media(max-width:600px){.order-table thead tr>:first-child,.order-table thead tr>:nth-child(2){left:auto}}
 header{padding-block:14px;gap:12px}.header-tools,.header-account{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.header-account[hidden]{display:none}.header-account{margin-inline-end:6px}.header-account span{font-weight:600}.header-account button{background:#194244;color:#fff;border-color:#527171;padding:6px 10px}.workbench{padding-block-start:18px}.workbench #heading{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.workbench .order-table{max-height:clamp(260px,72vh,860px)}.workbench .stat{padding:10px 16px}
 .table-actions{white-space:normal;min-width:230px}.table-actions button{margin-bottom:4px}
+.order-table .cm-actions-cell{min-width:118px;width:118px}.cm-actions{width:100%;padding:6px 8px;font-weight:600;font-size:14px}
 </style>
 <header><strong id="brand">清洁&amp;布置调度台</strong><nav id="nav" aria-label="主导航"></nav><div class="header-tools"><div id="headerAccount" class="header-account" hidden><span id="headerRole"></span><button type="button" id="logout"></button></div><div id="language" aria-label="Language"><button type="button" data-lang="CN" aria-label="中文">CN</button> <button type="button" data-lang="EN" aria-label="English">EN</button></div></div></header>
 <main id="main"><h1 id="heading"></h1><p id="pagesNotice" class="panel" hidden></p><section id="surface"></section><p id="message" role="status"></p></main>
@@ -38,6 +39,7 @@ const html=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt
 const pagesPreview=location.hostname.endsWith(".github.io");
 const pagesMessage="此 GitHub Pages 页面仅供预览。请使用管理员提供的正式网址提交订单或登录。";
 const translations={
+  "订单操作":"Order Actions",
   "编辑订单":"Edit Order",
   "取消订单":"Cancel Order",
   "删除订单":"Delete Order",
@@ -653,6 +655,7 @@ function orderTable(items){
   if(showTeam)columns.push('取钥匙方式','取钥匙备注','还钥匙方式','还钥匙备注');
   if(['ops','tenant'].includes(role))columns.push('付款截图');
   if(inspectionViewRoles.includes(role))columns.push('查房照片');
+  if(role==='cm')columns.push('订单操作');
   if(showActions)columns.push('操作');
   const rows=[...items].sort((a,b)=>{
     const result=(a.checkout||'').localeCompare(b.checkout||'');
@@ -674,9 +677,10 @@ function orderTable(items){
       (o.status==='已排班'?action(o,'到场开工'):o.status==='清洁中'?action(o,'提交完工'):'')+
       (inspectionTypes.includes(o.type)&&['待验收','已完成'].includes(o.status)?action(o,'上传查房照片'):'')+
       (o.status==='待验收'?action(o,'验收通过')+action(o,'要求返工'):'')+action(o,'更新异常'):
-      role==='cm'?
-      action(o,'编辑订单')+(o.status!=='已取消'&&o.status!=='已完成'?action(o,'取消订单'):'')+action(o,'删除订单')+
-      (o.role==='tenant'?action(o,'填写钥匙交接')+action(o,'添加 CM 备注'):''):'';
+      role==='cm'&&o.role==='tenant'?action(o,'填写钥匙交接')+action(o,'添加 CM 备注'):'';
+    const cmOrderActions=role==='cm'?
+      '<select class="cm-actions" data-order-actions="'+html(o.id)+'" aria-label="'+t('订单操作')+' #'+html(o.id)+'">'+
+      opts(['编辑订单',...(!['已取消','已完成'].includes(o.status)?['取消订单']:[]),'删除订单'],t('订单操作'))+'</select>':'';
     return '<tr>'+cell(time(o.checkout),'time-cell')+'<th scope="row"><strong>'+html(o.property)+'</strong><small>订单 #'+html(o.id)+'</small></th>'+
       cell(html(o.region))+cell(html(typeLabel(o.type)))+cell(html(layoutLabel(o.layout)?.replace(/^(\d+b\d+b)$/i,value=>value.toUpperCase())))+
       cell('<span class="badge">'+html(t(o.status))+'</span>'+(warning?'<small class="issue">'+html(warning)+'</small>':''),'status-cell')+
@@ -690,7 +694,7 @@ function orderTable(items){
       (showTeam?cell(html(t(o.keyPickup)))+cell(html(o.keyNote),'notes-cell')+
         cell(html(t(o.keyReturn)))+cell(html(o.keyReturnNote),'notes-cell'):'')+
       (['ops','tenant'].includes(role)?cell(receipt):'')+
-      (inspectionViewRoles.includes(role)?cell(inspection):'')+(showActions?cell(actions,'table-actions'):'')+'</tr>';
+      (inspectionViewRoles.includes(role)?cell(inspection):'')+(role==='cm'?cell(cmOrderActions,'cm-actions-cell'):'')+(showActions?cell(actions,'table-actions'):'')+'</tr>';
   });
   return '<div class="order-table" role="region" aria-label="'+t('清洁订单列表，可上下左右滚动')+'" tabindex="0"><table aria-label="'+t('清洁订单')+'"><thead><tr>'+
     '<th scope="col" aria-sort="'+checkoutDirection+'">'+t('可进场')+' <button type="button" id="checkoutSort" aria-label="'+t('切换可进场时间排序')+'">' +t(checkoutDirection==='ascending'?'升序 ↑':'降序 ↓')+'</button></th>'+
@@ -869,8 +873,17 @@ $('surface').addEventListener('click',async e=>{
     $('checkoutSort')?.focus();
     return;
   }
-  const {id,action}=e.target.closest('button[data-action]')?.dataset||{};
-  if(!action)return;
+  const button=e.target.closest('button[data-action]');
+  if(button)runOrderAction(button,button.dataset.id,button.dataset.action);
+});
+$('surface').addEventListener('change',event=>{
+  const select=event.target.closest('select[data-order-actions]');
+  if(!select||!select.value)return;
+  const action=select.value;
+  select.value='';
+  runOrderAction(select,select.dataset.orderActions,action);
+});
+async function runOrderAction(control,id,action){
   const order=orders.find(o=>o.id===Number(id));
   if(!order)return;
   if(action==='取消订单'&&!confirm(t('确认取消这张订单？订单记录会保留。')))return;
@@ -929,14 +942,14 @@ $('surface').addEventListener('click',async e=>{
     $('editor').showModal();
     if(action==='添加 CM 备注')$('editForm').elements.text.focus();
   } else {
-    e.target.closest('button').disabled=true;
+    control.disabled=true;
     try{
       await api('/update',payload);await refresh();
       if(action==='取消订单'||action==='删除订单')toast(action==='取消订单'?'订单已取消':'订单已删除');
     }catch(error){toast(error.message);}
-    finally{e.target.closest('button').disabled=false;}
+    finally{control.disabled=false;}
   }
-});
+}
 render();refresh();setInterval(()=>{if(!$('editor').open)refresh();},15000);
 </script>
 </html>
