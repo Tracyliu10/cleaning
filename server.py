@@ -83,6 +83,8 @@ def key_details(data):
 
 with sqlite3.connect(DB) as db:
     db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS order_number (singleton INTEGER PRIMARY KEY CHECK(singleton=1), last_id INTEGER NOT NULL)")
+    db.execute("INSERT OR IGNORE INTO order_number SELECT 1, coalesce(max(id), 0) FROM orders")
     db.execute("""CREATE TABLE IF NOT EXISTS accounts (
         username TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, team TEXT,
         salt BLOB NOT NULL, digest BLOB NOT NULL
@@ -360,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
                 role = session.get("role")
                 action = data["action"]
                 allowed = {"ops": ("派工", "更新异常", "验收通过", "要求返工", "到场开工", "提交完工", "上传查房照片"),
-                           "cm": ("添加 CM 备注", "填写钥匙交接")}
+                           "cm": ("添加 CM 备注", "填写钥匙交接", "编辑订单", "取消订单", "删除订单")}
                 if action not in allowed.get(role, ()):
                     self.reply(403, {"error": "当前账号无权执行此操作"})
                     return
@@ -370,13 +372,21 @@ class Handler(BaseHTTPRequestHandler):
                 db.execute("BEGIN IMMEDIATE")
                 if self.path == "/orders":
                     order = self.create_order(data)
-                    id = db.execute("INSERT INTO orders(body) VALUES (?)",
-                                    (json.dumps(order),)).lastrowid
+                    db.execute("UPDATE order_number SET last_id = max(last_id, (SELECT coalesce(max(id), 0) FROM orders)) + 1")
+                    id = db.execute("SELECT last_id FROM order_number").fetchone()[0]
+                    db.execute("INSERT INTO orders(id, body) VALUES (?, ?)", (id, json.dumps(order)))
                 elif self.path == "/update":
                     id = int(data["id"])
                     row = db.execute("SELECT body FROM orders WHERE id = ?", (id,)).fetchone()
                     if not row:
                         raise ValueError("订单不存在")
+                    if data["action"] == "删除订单":
+                        db.execute("DELETE FROM inspection_previews WHERE order_id=?", (id,))
+                        db.execute("DELETE FROM inspection_photos WHERE order_id=?", (id,))
+                        db.execute("DELETE FROM orders WHERE id=?", (id,))
+                        db.commit()
+                        self.reply(200, {"id": id})
+                        return
                     order = json.loads(row[0])
                     if data["action"] == "上传查房照片":
                         inspection_count = add_inspection_photos(db, id, order, data.get("photos"))
@@ -437,7 +447,33 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def update_order(order, data):
         action = data["action"]
-        if action == "填写钥匙交接" and order["role"] == "tenant":
+        if action == "编辑订单":
+            fields = ("property", "region", "layout", "phone", "checkout", "checkin", "notes")
+            changes = {key: str(data.get(key, "")).strip() for key in fields}
+            if not all(changes[key] for key in ("property", "region", "layout", "phone", "checkout")):
+                raise ValueError("请填写房源、区域、可进场时间、户型和租客联系电话")
+            if changes["layout"] not in LAYOUTS and changes["layout"] != order.get("layout"):
+                raise ValueError("请选择有效户型")
+            checkout = datetime.fromisoformat(changes["checkout"])
+            if not clock_time(8) <= checkout.time() <= clock_time(16) and changes["checkout"] != order["checkout"]:
+                raise ValueError("可进场时间须在 08:00 至 16:00 之间")
+            checkin = datetime.fromisoformat(changes["checkin"]) if changes["checkin"] else None
+            if checkin and checkin <= checkout:
+                raise ValueError("入住时间须晚于退房时间")
+            if order["status"] in ("已排班", "清洁中") and (
+                    checkout > datetime.fromisoformat(order["start"]) or
+                    (checkin and checkin < datetime.fromisoformat(order["end"]))):
+                raise ValueError("现有作业时段超出新的可进场或入住时间")
+            if "price" in data and order["role"] == "cm" and order["type"] not in ("Airbnb", "软装布置"):
+                amount = Decimal(data["price"])
+                if not amount.is_finite() or not 0 < amount <= 999999 or amount != round(amount, 2):
+                    raise ValueError("请填写有效的商定金额")
+                changes["price"] = format(amount, ".2f")
+            order.update(changes)
+        elif action == "取消订单" and order["status"] not in ("已取消", "已完成"):
+            order["status"] = "已取消"
+            order["issue"] = ""
+        elif action == "填写钥匙交接" and order["role"] == "tenant":
             order.update(key_details(data))
         elif action == "添加 CM 备注" and order["role"] == "tenant":
             note = data["text"].strip()
