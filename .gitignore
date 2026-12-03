@@ -1,0 +1,6 @@
+orders.sqlite3
+orders.sqlite3-*
+__pycache__/
+.env
+.env.*
+.DS_Store
