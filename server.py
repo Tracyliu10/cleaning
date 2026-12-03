@@ -35,6 +35,10 @@ with sqlite3.connect(DB) as db:
         username TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, team TEXT,
         salt BLOB NOT NULL, digest BLOB NOT NULL
     )""")
+    if "phone" not in {column[1] for column in db.execute("PRAGMA table_info(accounts)")}:
+        db.execute("ALTER TABLE accounts ADD COLUMN phone TEXT NOT NULL DEFAULT ''")
+    db.execute("CREATE TABLE IF NOT EXISTS teams (name TEXT PRIMARY KEY COLLATE NOCASE)")
+    db.executemany("INSERT OR IGNORE INTO teams(name) VALUES (?)", ((team,) for team in TEAMS))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -60,14 +64,32 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             self.reply(200, (ROOT / "index.html").read_bytes(), "text/html")
+        elif path == "/teams":
+            role = self.session().get("role")
+            if role not in (*MEMBER_ROLES, "admin"):
+                self.reply(401, {"error": "请先登录"})
+                return
+            with sqlite3.connect(DB) as db:
+                self.reply(200, [name for (name,) in db.execute("SELECT name FROM teams ORDER BY name")])
+        elif path.startswith("/receipts/"):
+            if self.session().get("role") != "ops":
+                self.reply(403, {"error": "当前账号无权执行此操作"})
+                return
+            with sqlite3.connect(DB) as db:
+                row = db.execute("SELECT body FROM orders WHERE id = ?", (path.split("/")[-1],)).fetchone()
+            receipt = json.loads(row[0]).get("receipt") if row else None
+            if receipt:
+                self.reply(200, {"receipt": receipt})
+            else:
+                self.reply(404, {"error": "页面不存在"})
         elif path == "/accounts":
             if self.session().get("role") != "admin":
                 self.reply(403, {"error": "仅管理员可以管理账号"})
                 return
             with sqlite3.connect(DB) as db:
-                self.reply(200, [dict(username=u, name=n, role=r, team=t)
-                                 for u, n, r, t in db.execute(
-                                     "SELECT username, name, role, team FROM accounts ORDER BY username")])
+                self.reply(200, [dict(username=u, name=n, role=r, team=t, phone=p)
+                                 for u, n, r, t, p in db.execute(
+                                     "SELECT username, name, role, team, phone FROM accounts ORDER BY username")])
         elif path == "/orders":
             session = self.session()
             role = session.get("role")
@@ -80,8 +102,9 @@ class Handler(BaseHTTPRequestHandler):
             if role == "team":
                 orders = [order for order in orders if order["team"] == session["team"]]
             for order in orders:
-                if role != "ops":
-                    order.pop("receipt", None)
+                receipt = order.pop("receipt", None)
+                if role == "ops":
+                    order["hasReceipt"] = bool(receipt)
                 if role in ("team", "viewer", "ho", "sales"):
                     order.pop("phone", None)
                     order.pop("price", None)
@@ -129,27 +152,59 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, {})
                 return
             session = self.session()
-            if self.path == "/accounts":
+            if self.path in ("/accounts", "/accounts/edit", "/teams"):
                 if session.get("role") != "admin":
-                    self.reply(403, {"error": "仅管理员可以创建账号"})
+                    self.reply(403, {"error": "仅管理员可以管理账号"})
                     return
+                if self.path == "/teams":
+                    name = data["name"].strip()
+                    if not 1 <= len(name) <= 80:
+                        raise ValueError("请输入团队名称")
+                    with sqlite3.connect(DB) as db:
+                        db.execute("INSERT INTO teams(name) VALUES (?)", (name,))
+                    self.reply(201, {"name": name})
+                    return
+                editing = self.path == "/accounts/edit"
+                original = data.get("original", "").strip().lower()
                 username = data["username"].strip().lower()
-                name, member_role, password = data["name"].strip(), data["role"], data["password"]
+                name, member_role = data["name"].strip(), data["role"]
+                password = data.get("password", "")
+                phone = data.get("phone", "").strip()
                 team = data.get("team") if member_role == "team" else None
                 if not (1 <= len(username) <= 64 and all(c.isalnum() or c in "._-@" for c in username)
-                        and 1 <= len(name) <= 80 and 8 <= len(password) <= 256
-                        and member_role in MEMBER_ROLES and (member_role != "team" or team in TEAMS)):
+                        and 1 <= len(name) <= 80 and member_role in MEMBER_ROLES
+                        and ((editing and not password) or 8 <= len(password) <= 256)):
                     raise ValueError("请检查账号资料、角色和密码长度")
+                if member_role == "team" and not (7 <= sum(c.isdigit() for c in phone) <= 20
+                                                  and len(phone) <= 40
+                                                  and all(c.isdigit() or c in "+ ()-." for c in phone)):
+                    raise ValueError("清洁团队成员须填写有效电话号码")
                 if username in ACCOUNTS:
                     raise ValueError("此账号已存在")
-                salt = secrets.token_bytes(16)
-                try:
-                    with sqlite3.connect(DB) as db:
-                        db.execute("INSERT INTO accounts VALUES (?, ?, ?, ?, ?, ?)",
-                                   (username, name, member_role, team, salt, password_hash(password, salt)))
-                except sqlite3.IntegrityError:
-                    raise ValueError("此账号已存在")
-                self.reply(201, {"username": username})
+                with sqlite3.connect(DB) as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    if member_role == "team" and not db.execute("SELECT 1 FROM teams WHERE name = ? COLLATE BINARY", (team,)).fetchone():
+                        raise ValueError("请选择团队")
+                    if editing:
+                        current = db.execute("SELECT salt, digest FROM accounts WHERE username = ?", (original,)).fetchone()
+                        if not current:
+                            raise ValueError("成员账号不存在")
+                    if password:
+                        salt = secrets.token_bytes(16)
+                        digest = password_hash(password, salt)
+                    else:
+                        salt, digest = current
+                    values = (username, name, member_role, team, salt, digest, phone if team else "")
+                    if editing:
+                        db.execute("UPDATE accounts SET username=?, name=?, role=?, team=?, salt=?, digest=?, phone=? WHERE username=?",
+                                   (*values, original))
+                    else:
+                        db.execute("INSERT INTO accounts(username, name, role, team, salt, digest, phone) VALUES (?, ?, ?, ?, ?, ?, ?)", values)
+                if editing:
+                    for token, active in list(SESSIONS.items()):
+                        if active["username"] == original:
+                            SESSIONS.pop(token, None)
+                self.reply(200 if editing else 201, {"username": username})
                 return
             if self.path == "/update":
                 role = session.get("role")
@@ -187,6 +242,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("操作不存在")
                 db.commit()
             self.reply(200, {"id": id})
+        except sqlite3.IntegrityError:
+            self.reply(409, {"error": "此团队已存在" if self.path == "/teams" else "此账号已存在"})
         except (ValueError, TypeError, KeyError, InvalidOperation) as exc:
             self.reply(400, {"error": str(exc) or "请检查输入"})
 
@@ -235,8 +292,9 @@ class Handler(BaseHTTPRequestHandler):
             })
         elif action == "派工" and order["status"] in ("待派单", "已排班", "待返工"):
             team, start, end = (data[key] for key in ("team", "start", "end"))
-            if team not in TEAMS:
-                raise ValueError("请选择团队")
+            with sqlite3.connect(DB) as db:
+                if not db.execute("SELECT 1 FROM teams WHERE name = ? COLLATE BINARY", (team,)).fetchone():
+                    raise ValueError("请选择团队")
             start, end = (datetime.fromisoformat(value) for value in (start, end))
             if end <= start or start < datetime.fromisoformat(order["checkout"]):
                 raise ValueError("作业时段须在可进场时间之后")
