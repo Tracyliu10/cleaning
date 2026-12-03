@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>清洁调度台</title>
+<title>清洁&amp;布置调度台</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f0f4f5;color:#142c30;font:16px system-ui}header{background:#102f30;color:#fff;padding:24px max(5vw,20px);display:flex;gap:20px;justify-content:space-between;align-items:center;flex-wrap:wrap}header strong{font-size:22px}nav,.filters,.actions{display:flex;gap:8px;flex-wrap:wrap}button,select,input,textarea{font:inherit;border:1px solid #b7cbc9;border-radius:8px;padding:10px;color:inherit;background:white}button{cursor:pointer;font-weight:600}button.primary,nav button[aria-pressed=true]{background:#007965;color:white;border-color:#007965}nav button{background:#194244;color:white;border-color:#527171}main{max-width:1180px;margin:auto;padding:36px 20px}h1{margin:0 0 20px;font-size:32px}h2{font-size:20px;margin:0}.panel,article,.stat{background:white;border:1px solid #d6e3e2;border-radius:14px;padding:20px;margin-bottom:12px}.grid,.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:14px}.stat strong{display:block;font-size:28px}.field{display:grid;gap:7px;font-weight:600}.field>*{min-width:0;width:100%}form{margin:0}form button,.actions{margin-top:14px}.row{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.badge{border-radius:20px;background:#dcf3ec;color:#005848;padding:6px 12px}.issue{color:#a14514;font-weight:600}p{line-height:1.55}dialog{width:min(520px,94vw);border:1px solid #d6e3e2;border-radius:14px;padding:24px}dialog::backdrop{background:#102f3077}#message{position:sticky;bottom:12px;background:#102f30;color:white;border-radius:8px;padding:12px;max-width:580px}#message:empty{display:none}img{max-width:100%;max-height:400px}details{margin-top:14px}summary{cursor:pointer}
 
@@ -18,7 +18,7 @@ main{max-width:1540px}.order-table{overflow:auto;background:#fff;border:1px soli
 @media(max-width:600px){.order-table thead tr>:first-child,.order-table thead tr>:nth-child(2){left:auto}}
 header{padding-block:14px;gap:12px}.header-tools,.header-account{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.header-account[hidden]{display:none}.header-account{margin-inline-end:6px}.header-account span{font-weight:600}.header-account button{background:#194244;color:#fff;border-color:#527171;padding:6px 10px}.workbench{padding-block-start:18px}.workbench #heading{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.workbench .order-table{max-height:clamp(260px,72vh,860px)}.workbench .stat{padding:10px 16px}
 </style>
-<header><strong id="brand">清洁调度台</strong><nav id="nav" aria-label="主导航"></nav><div class="header-tools"><div id="headerAccount" class="header-account" hidden><span id="headerRole"></span><button type="button" id="logout"></button></div><div id="language" aria-label="Language"><button type="button" data-lang="CN" aria-label="中文">CN</button> <button type="button" data-lang="EN" aria-label="English">EN</button></div></div></header>
+<header><strong id="brand">清洁&amp;布置调度台</strong><nav id="nav" aria-label="主导航"></nav><div class="header-tools"><div id="headerAccount" class="header-account" hidden><span id="headerRole"></span><button type="button" id="logout"></button></div><div id="language" aria-label="Language"><button type="button" data-lang="CN" aria-label="中文">CN</button> <button type="button" data-lang="EN" aria-label="English">EN</button></div></div></header>
 <main id="main"><h1 id="heading"></h1><p id="pagesNotice" class="panel" hidden></p><section id="surface"></section><p id="message" role="status"></p></main>
 <dialog id="editor"><form id="editForm"><h2 id="editTitle"></h2><div id="editFields" class="grid"></div><p id="editFeedback" class="issue" role="status"></p><button class="primary" id="saveEdit">保存</button> <button type="button" id="close">取消</button></form></dialog>
 <script>
@@ -94,7 +94,7 @@ const translations={
   "订单加载失败，请重试。": "Orders could not be loaded. Please retry.",
   "重试": "Retry",
   "此 GitHub Pages 页面仅供预览。请使用管理员提供的正式网址提交订单或登录。": "This GitHub Pages site is a preview. Use the live site address provided by your administrator to submit orders or log in.",
-  "清洁调度台": "Cleaning Dispatch",
+  "清洁&布置调度台": "Cleaning & Set up Dispatch",
   "后勤调度": "Dispatch",
   "租客下单": "Tenant Order",
   "CM 下单": "CM Order",
@@ -242,7 +242,7 @@ try{if(localStorage.getItem('cleaning-language')==='EN')language='EN';}catch{}
 const t=text=>language==='EN'&&Object.hasOwn(translations,text)?translations[text]:text;
 function syncLanguage(){
   document.documentElement.lang=language==='EN'?'en':'zh-CN';
-  document.title=$('brand').textContent=t('清洁调度台');
+  document.title=$('brand').textContent=t('清洁&布置调度台');
   $('nav').setAttribute('aria-label',t('主导航'));
   $('saveEdit').textContent=t('保存');
   $('close').textContent=t('取消');
@@ -429,7 +429,7 @@ function render(){
   $('logout').onclick=logout;
   $('heading').classList.toggle('login-title',role==='login');
   if(pagesPreview){$('pagesNotice').hidden=false;$('pagesNotice').textContent=t(pagesMessage);}
-  $('heading').textContent=t(roles[role]||'清洁调度台');
+  $('heading').textContent=t(roles[role]||'清洁&布置调度台');
   $('nav').innerHTML=['tenant','cmSubmit','login'].map(key=>'<button data-role="'+key+'" aria-pressed="'+((key==='login'&&member)?role===member.role:role===key)+'">' +t(key==='login'&&member?'工作台':roles[key])+'</button>').join('');
   if(role==='login'){
     $('surface').innerHTML='<div class="panel login-panel"><form id="login">'+field(t('账号'),'<input name="username" autocomplete="username" required>')+field(t('密码'),'<input name="password" type="password" autocomplete="current-password" required>')+'<button class="primary">'+t('登录')+'</button></form></div>';
