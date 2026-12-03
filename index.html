@@ -456,7 +456,7 @@ function render(){
     field(t('户型'),'<select name="layout" required>'+'<option value="">'+t('请选择户型')+'</option>'+layouts.map(value=>'<option value="'+html(value)+'">'+html(layoutLabel(value))+'</option>').join('')+'</select>')+
     field(t('租客联系电话'),'<input name="phone" type="tel" required maxlength="40">')+
     slotInput('access',t('可进场时间'))+
-    field(t('下一位住客入住时间（选填）'),dateInput('checkin',true,'',false,false))+
+    (role==='cmSubmit'?field(t('下一位住客入住时间（选填）'),dateInput('checkin',true,'',false,false)):'')+
     (role==='cmSubmit'?keyFields():'')+
     '<div id="conditional" class="grid" style="display:contents"></div>'+
     field(t('备注（选填）'),'<textarea name="notes"'+(role==='tenant'?'':' placeholder="'+t('如退回中介，或新的入住安排')+'"')+'></textarea>')+
