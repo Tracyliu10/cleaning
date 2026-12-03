@@ -30,7 +30,7 @@ const returnMethods=['放房屋抽屉&不锁门','放大楼前台','放大楼信
 const typeLabel=value=>t(({'长租退租':'长租退租清洁','直销短租':'直销短租清洁',Airbnb:'Airbnb清洁'})[value]||value);
 const layouts=['single room','studio','1b1b','2b1b','2b2b','3b2b','4b2b','4b3b'];
 const layoutLabel=value=>({'single room':'Single room',studio:'Studio'})[value]??value;
-let teams=['北区清洁组','南区清洁组'];
+let teams=[];
 const statuses=['待派单','已排班','清洁中','待验收','已完成','待返工'];
 const $=id=>document.getElementById(id);
 const html=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -346,7 +346,7 @@ const internalRoles=['ops','viewer','team','cm','ho','sales'];
 const inspectionViewRoles=['ops','cm','ho','sales','viewer'];
 const memberRoles=['cm','ops','team','ho','sales'];
 const addressKey=value=>String(value??'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
-let role='tenant', member, orders=[], ownId, activeTeam=teams[0];
+let role='tenant', member, orders=[], ownId, activeTeam=null;
 async function api(path, body, account=sessions[role]) {
   if(pagesPreview)throw Error(pagesMessage);
   const headers=account?.token?{Authorization:'Bearer '+account.token}:{};
@@ -441,7 +441,7 @@ function render(){
       try{
         member=await api('/login',Object.fromEntries(new FormData(e.currentTarget)));
         sessions[member.role]=member;
-        if(member.role==='team')activeTeam=member.team||teams[0];
+        if(member.role==='team')activeTeam=member.team||null;
         role=member.role;toast('');render();await refresh();
       }
       catch(error){toast(error.message);}finally{button.disabled=false;}
@@ -587,7 +587,7 @@ function renderList(){
   const previousTable=$('list').querySelector('.order-table');
   const scrollLeft=previousTable?.scrollLeft||0;
   const scrollTop=previousTable?.scrollTop||0;
-  let visible=orders.filter(o=>role==='tenant'?o.id===ownId:role==='team'?o.team===activeTeam:true);
+  let visible=orders.filter(o=>role==='tenant'?o.id===ownId:role==='team'?Boolean(activeTeam)&&o.team===activeTeam:true);
   const internal=internalRoles.includes(role);
   if(internal) visible=visible.filter(o=>Object.entries(filters).every(([k,v])=>!v||(k==='address'?addressKey(o.property).includes(addressKey(v)):k==='from'?(o.start||o.checkout).slice(0,10)>=v:k==='to'?(o.start||o.checkout).slice(0,10)<=v:o[k]===v)));
   const controls=internal?'<div class="panel filters"><input type="text" role="searchbox" aria-label="'+t('房源地址')+'" placeholder="'+t('输入房源地址搜索')+'" data-filter="address"><label>'+t('起始日期')+' '+dateInput('from',false,'',true)+'</label><label>'+t('结束日期')+' '+dateInput('to',false,'',true)+'</label><select aria-label="'+t('区域')+'" data-filter="region">'+opts([...new Set(orders.map(o=>o.region))],t('所有区域'),false)+'</select>'+

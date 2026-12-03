@@ -1,3 +1,6 @@
+import base64
+import binascii
+import io
 import json
 import hmac
 import hashlib
@@ -10,6 +13,37 @@ from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+
+try:
+    from PIL import Image, ImageOps
+except ImportError:
+    Image = ImageOps = None
+
+
+def photo_bytes(photo):
+    header, encoded = photo.split(",", 1)
+    media_type = header.removeprefix("data:").removesuffix(";base64")
+    if media_type not in ("image/png", "image/jpeg", "image/webp"):
+        raise ValueError("无法读取查房照片")
+    return media_type, base64.b64decode(encoded, validate=True)
+
+
+def photo_preview(content):
+    if Image is None:
+        return None
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            if image.width * image.height > 40_000_000:
+                return None
+            image.draft("RGB", (960, 960))
+            preview = ImageOps.exif_transpose(image)
+            preview.thumbnail((960, 960))
+            with io.BytesIO() as buffer:
+                preview.convert("RGB").save(buffer, format="JPEG", quality=72)
+                return buffer.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get("CLEANING_DB_PATH", str(ROOT / "orders.sqlite3")))
@@ -31,7 +65,7 @@ INSPECTION_TYPES = (TYPES[1], TYPES[2], TYPES[3])
 KEY_PICKUP = ("房屋抽屉", "大楼信箱", "找HO", "其他")
 KEY_RETURN = ("放房屋抽屉&不锁门", "放大楼前台", "放大楼信箱", "放清洁工信箱", "还给HO", "其他")
 LAYOUTS = ("single room", "studio", "1b1b", "2b1b", "2b2b", "3b2b", "4b2b", "4b3b")
-TEAMS = ("北区清洁组", "南区清洁组")
+LEGACY_DEFAULT_TEAMS = ("北区清洁组", "南区清洁组")
 PROGRESS = {"到场开工": ("已排班", "清洁中"), "提交完工": ("清洁中", "待验收")}
 
 
@@ -56,10 +90,27 @@ with sqlite3.connect(DB) as db:
     if "phone" not in {column[1] for column in db.execute("PRAGMA table_info(accounts)")}:
         db.execute("ALTER TABLE accounts ADD COLUMN phone TEXT NOT NULL DEFAULT ''")
     db.execute("CREATE TABLE IF NOT EXISTS teams (name TEXT PRIMARY KEY COLLATE NOCASE)")
-    db.executemany("INSERT OR IGNORE INTO teams(name) VALUES (?)", ((team,) for team in TEAMS))
+    # Retire the built-in teams without breaking existing assignments.
+    legacy_teams = set(LEGACY_DEFAULT_TEAMS)
+    for (team,) in db.execute("SELECT DISTINCT team FROM accounts WHERE role = 'team'"):
+        legacy_teams.discard(team)
+    for account in ACCOUNTS.values():
+        if account.get("role") == "team":
+            legacy_teams.discard(account.get("team"))
+    if legacy_teams:
+        for (body,) in db.execute("SELECT body FROM orders"):
+            legacy_teams.discard(json.loads(body).get("team"))
+            if not legacy_teams:
+                break
+        db.executemany("DELETE FROM teams WHERE name = ? COLLATE BINARY",
+                       ((team,) for team in legacy_teams))
 
     db.execute("""CREATE TABLE IF NOT EXISTS inspection_photos (
         order_id INTEGER NOT NULL, position INTEGER NOT NULL, photo TEXT NOT NULL,
+        PRIMARY KEY (order_id, position)
+    )""")
+    db.execute("""CREATE TABLE IF NOT EXISTS inspection_previews (
+        order_id INTEGER NOT NULL, position INTEGER NOT NULL, content BLOB NOT NULL,
         PRIMARY KEY (order_id, position)
     )""")
     for order_id, body in db.execute("SELECT id, body FROM orders WHERE instr(body, ?) > 0",
@@ -96,7 +147,7 @@ class Handler(BaseHTTPRequestHandler):
         if kind == "application/json":
             content = json.dumps(content, ensure_ascii=False).encode()
         self.send_response(status)
-        self.send_header("Content-Type", kind + "; charset=utf-8")
+        self.send_header("Content-Type", kind if kind.startswith("image/") else kind + "; charset=utf-8")
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -130,18 +181,38 @@ class Handler(BaseHTTPRequestHandler):
             order_id = path.rsplit("/", 1)[-1]
             with sqlite3.connect(DB) as db:
                 if is_inspection:
-                    index = parse_qs(urlsplit(self.path).query).get("index", ["0"])[0]
+                    query = parse_qs(urlsplit(self.path).query)
+                    index = query.get("index", ["0"])[0]
                     if not index.isascii() or not index.isdigit() or len(index) > 2:
                         self.reply(400, {"error": "请检查输入"})
                         return
-                    row = db.execute("SELECT photo FROM inspection_photos WHERE order_id = ? AND position = ?",
-                                     (order_id, int(index))).fetchone()
-                    if row:
-                        count = db.execute("SELECT count(*) FROM inspection_photos WHERE order_id = ?",
-                                           (order_id,)).fetchone()[0]
-                        self.reply(200, {"photo": row[0], "count": count})
-                    else:
+                    key = (order_id, int(index))
+                    variant = query.get("variant", [""])[0]
+                    if variant == "preview":
+                        cached = db.execute("SELECT content FROM inspection_previews WHERE order_id = ? AND position = ?", key).fetchone()
+                        if cached:
+                            self.reply(200, cached[0], "image/jpeg")
+                            return
+                    row = db.execute("SELECT photo FROM inspection_photos WHERE order_id = ? AND position = ?", key).fetchone()
+                    if not row:
                         self.reply(404, {"error": "页面不存在"})
+                        return
+                    if variant in ("preview", "original"):
+                        try:
+                            mime, content = photo_bytes(row[0])
+                        except (ValueError, binascii.Error):
+                            self.reply(422, {"error": "无法读取查房照片"})
+                            return
+                        if variant == "preview":
+                            preview = photo_preview(content)
+                            if preview is not None:
+                                db.execute("INSERT OR IGNORE INTO inspection_previews VALUES (?, ?, ?)", (*key, preview))
+                                db.commit()
+                                mime, content = "image/jpeg", preview
+                        self.reply(200, content, mime)
+                    else:
+                        count = db.execute("SELECT count(*) FROM inspection_photos WHERE order_id = ?", (order_id,)).fetchone()[0]
+                        self.reply(200, {"photo": row[0], "count": count})
                     return
                 row = db.execute("SELECT body FROM orders WHERE id = ?", (order_id,)).fetchone()
             receipt = json.loads(row[0]).get("receipt") if row else None
