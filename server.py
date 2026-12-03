@@ -25,10 +25,27 @@ SESSIONS = {}
 def password_hash(password, salt):
     return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600_000)
 
-TYPES = ("长租退租", "直销短租", "Airbnb")
+TYPES = ("长租退租", "直销短租", "直销短租清洁+软装布置", "Airbnb", "软装布置")
+INSPECTION_TYPES = (TYPES[1], TYPES[2], TYPES[3])
+KEY_PICKUP = ("房屋抽屉", "大楼信箱", "找HO", "其他")
+KEY_RETURN = ("放房屋抽屉&不锁门", "放大楼前台", "放大楼信箱", "放清洁工信箱", "还给HO", "其他")
 LAYOUTS = ("single room", "studio", "1b1b", "2b1b", "2b2b", "3b2b", "4b2b", "4b3b")
 TEAMS = ("北区清洁组", "南区清洁组")
-NEXT = {"已排班": "清洁中", "清洁中": "待验收"}
+PROGRESS = {"到场开工": ("已排班", "清洁中"), "提交完工": ("清洁中", "待验收")}
+
+
+def key_details(data):
+    pickup, dropoff = data.get("keyPickup"), data.get("keyReturn")
+    note = str(data.get("keyNote", "")).strip() if pickup == "其他" else ""
+    if pickup not in KEY_PICKUP or dropoff not in KEY_RETURN:
+        raise ValueError("请选择取钥匙和还钥匙方式")
+    if (pickup == "其他" and not note) or len(note) > 500:
+        raise ValueError("请选择其他时填写取钥匙备注（最多 500 字）")
+    return_note = str(data.get("keyReturnNote", "")).strip() if dropoff == "其他" else ""
+    if (dropoff == "其他" and not return_note) or len(return_note) > 500:
+        raise ValueError("请选择其他时填写还钥匙备注（最多 500 字）")
+    return dict(keyPickup=pickup, keyReturn=dropoff, keyNote=note, keyReturnNote=return_note)
+
 with sqlite3.connect(DB) as db:
     db.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, body TEXT NOT NULL)")
     db.execute("""CREATE TABLE IF NOT EXISTS accounts (
@@ -71,13 +88,19 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with sqlite3.connect(DB) as db:
                 self.reply(200, [name for (name,) in db.execute("SELECT name FROM teams ORDER BY name")])
-        elif path.startswith("/receipts/"):
-            if self.session().get("role") != "ops":
+        elif path.startswith(("/receipts/", "/inspections/")):
+            is_inspection = path.startswith("/inspections/")
+            allowed = ("ops", "cm") if is_inspection else ("ops",)
+            if self.session().get("role") not in allowed:
                 self.reply(403, {"error": "当前账号无权执行此操作"})
                 return
             with sqlite3.connect(DB) as db:
                 row = db.execute("SELECT body FROM orders WHERE id = ?", (path.split("/")[-1],)).fetchone()
-            receipt = json.loads(row[0]).get("receipt") if row else None
+            order = json.loads(row[0]) if row else {}
+            if is_inspection and order.get("inspectionPhotos"):
+                self.reply(200, {"photos": order["inspectionPhotos"]})
+                return
+            receipt = order.get("receipt") if path.startswith("/receipts/") else None
             if receipt:
                 self.reply(200, {"receipt": receipt})
             else:
@@ -101,7 +124,19 @@ class Handler(BaseHTTPRequestHandler):
                           db.execute("SELECT id, body FROM orders ORDER BY id DESC")]
             if role == "team":
                 orders = [order for order in orders if order["team"] == session["team"]]
+            contacts = {}
+            if role in ("ops", "cm", "ho", "sales", "viewer"):
+                with sqlite3.connect(DB) as db:
+                    for team, name, phone in db.execute(
+                        "SELECT team, name, phone FROM accounts WHERE role = 'team' "
+                        "AND team IS NOT NULL AND phone <> '' ORDER BY name, username"
+                    ):
+                        contacts.setdefault(team, []).append({"name": name, "phone": phone})
             for order in orders:
+                order["cleanerContacts"] = contacts.get(order["team"], [])
+                photos = order.pop("inspectionPhotos", [])
+                if role in ("ops", "cm"):
+                    order["inspectionCount"] = len(photos)
                 receipt = order.pop("receipt", None)
                 if role == "ops":
                     order["hasReceipt"] = bool(receipt)
@@ -209,13 +244,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/update":
                 role = session.get("role")
                 action = data["action"]
-                allowed = {"ops": ("派工", "更新异常", "验收通过", "要求返工"),
-                           "cm": ("添加 CM 备注",), "team": ("团队进度",)}
+                allowed = {"ops": ("派工", "更新异常", "验收通过", "要求返工", "到场开工", "提交完工", "上传查房照片"),
+                           "cm": ("添加 CM 备注", "填写钥匙交接")}
                 if action not in allowed.get(role, ()):
                     self.reply(403, {"error": "当前账号无权执行此操作"})
                     return
-                if role == "team":
-                    data["team"] = session["team"]
                 data["author"] = session["username"]
             with sqlite3.connect(DB, isolation_level=None) as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -262,11 +295,13 @@ class Handler(BaseHTTPRequestHandler):
         start = datetime.fromisoformat(order["checkout"])
         if not clock_time(8) <= start.time() <= clock_time(16):
             raise ValueError("可进场时间须在 08:00 至 16:00 之间")
-        if kind != TYPES[0]:
+        if kind in INSPECTION_TYPES:
             if not order["checkin"] or not order["requirements"]:
                 raise ValueError("短租单须填写下一位住客入住时间和清洁要求")
             if datetime.fromisoformat(order["checkin"]) <= start:
                 raise ValueError("入住时间须晚于退房时间")
+        if role == "cm":
+            order.update(key_details(data))
         order.update(role=role, type=kind, status="待派单", team="", start="", end="", history=[], issue="")
         if kind != "Airbnb":
             amount = Decimal(data["price"])
@@ -283,7 +318,20 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def update_order(order, data):
         action = data["action"]
-        if action == "添加 CM 备注" and order["role"] == "tenant":
+        if action == "填写钥匙交接" and order["role"] == "tenant":
+            order.update(key_details(data))
+        elif action == "上传查房照片" and order["type"] in INSPECTION_TYPES and order["status"] in ("待验收", "已完成"):
+            photos = data.get("photos")
+            if (not isinstance(photos, list) or not photos or len(photos) > 12
+                    or any(not isinstance(photo, str) or not photo.startswith(
+                        ("data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,"))
+                           for photo in photos)):
+                raise ValueError("请上传 PNG、JPEG 或 WebP 查房照片")
+            existing = order.get("inspectionPhotos", [])
+            if len(existing) + len(photos) > 12 or sum(map(len, existing + photos)) > 6_700_000:
+                raise ValueError("每单查房照片最多 12 张，合计不超过 5 MB")
+            order["inspectionPhotos"] = existing + photos
+        elif action == "添加 CM 备注" and order["role"] == "tenant":
             note = data["text"].strip()
             if not note or len(note) > 1000:
                 raise ValueError("请输入 1 至 1000 字的备注")
@@ -301,8 +349,8 @@ class Handler(BaseHTTPRequestHandler):
             if order["checkin"] and end > datetime.fromisoformat(order["checkin"]):
                 raise ValueError("计划完工晚于下次入住")
             order.update(team=team, start=data["start"], end=data["end"], status="已排班")
-        elif action == "团队进度" and order["status"] in NEXT and data.get("team") == order["team"]:
-            order["status"] = NEXT[order["status"]]
+        elif action in PROGRESS and order["status"] == PROGRESS[action][0]:
+            order["status"] = PROGRESS[action][1]
         elif action in ("验收通过", "要求返工") and order["status"] == "待验收":
             order["status"] = {"验收通过": "已完成", "要求返工": "待返工"}[action]
         elif action == "更新异常":

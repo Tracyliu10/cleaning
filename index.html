@@ -10,13 +10,18 @@ main{max-width:1540px}.order-table{overflow:auto;background:#fff;border:1px soli
 .file-picker{display:flex;position:relative;align-items:center;gap:8px;border:1px solid #b7cbc9;border-radius:8px;padding:8px;background:white}.file-picker input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}.file-picker:focus-within{outline:2px solid #007965}.file-picker b{white-space:nowrap;font-size:14px}.file-picker output{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:400}.filters input[data-filter="from"],.filters input[data-filter="to"]{max-width:155px}
 .access-slot{display:grid;gap:7px;min-width:0}.access-slot-title{font-weight:600}.access-controls{display:grid;grid-template-columns:minmax(128px,1fr) minmax(94px,auto);gap:8px}.access-controls>*{min-width:0;width:100%;font-weight:600}.access-calendar{display:block;position:relative}.access-calendar output{display:block;padding:10px;border:1px solid #b7cbc9;border-radius:8px;background:white;white-space:nowrap}.access-calendar input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}.access-calendar:focus-within output{outline:2px solid #007965}.access-calendar input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
 .login-panel{width:min(100%,420px);margin:0 auto;padding:24px}.login-panel .field+.field{margin-top:16px}#heading.login-title{text-align:center;margin-top:16px}#members li{margin-bottom:8px}#members li button{padding:5px 10px;margin-inline-start:8px}
+#editor.inspection-view{width:min(960px,94vw)}.inspection-photo{margin:0;min-width:0}.inspection-photo img{width:100%;height:190px;object-fit:contain;background:#f0f4f5}.inspection-photo figcaption{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:6px}.inspection-photo a{color:#006759;font-weight:600}
 </style>
 <header><strong id="brand">清洁调度台</strong><nav id="nav" aria-label="主导航"></nav><div id="language" aria-label="Language"><button type="button" data-lang="CN" aria-label="中文">CN</button> <button type="button" data-lang="EN" aria-label="English">EN</button></div></header>
 <main><h1 id="heading"></h1><p id="pagesNotice" class="panel" hidden></p><section id="surface"></section><p id="message" role="status"></p></main>
-<dialog id="editor"><form id="editForm"><h2 id="editTitle"></h2><div id="editFields" class="grid"></div><button class="primary" id="saveEdit">保存</button> <button type="button" id="close">取消</button></form></dialog>
+<dialog id="editor"><form id="editForm"><h2 id="editTitle"></h2><div id="editFields" class="grid"></div><p id="editFeedback" class="issue" role="status"></p><button class="primary" id="saveEdit">保存</button> <button type="button" id="close">取消</button></form></dialog>
 <script>
 const roles={ops:'后勤调度',tenant:'租客下单',cmSubmit:'CM 下单',cm:'CM 工作台',team:'清洁团队',viewer:'HO／销售',ho:'HO',sales:'销售',admin:'账号管理',login:'登录'};
-const types=['长租退租','直销短租','Airbnb'];
+const types=['长租退租','直销短租','直销短租清洁+软装布置','Airbnb','软装布置'];
+const inspectionTypes=types.slice(1,4);
+const pickupMethods=['房屋抽屉','大楼信箱','找HO','其他'];
+const returnMethods=['放房屋抽屉&不锁门','放大楼前台','放大楼信箱','放清洁工信箱','还给HO','其他'];
+const typeLabel=value=>t(({'长租退租':'长租退租清洁','直销短租':'直销短租清洁',Airbnb:'Airbnb清洁'})[value]||value);
 const layouts=['single room','studio','1b1b','2b1b','2b2b','3b2b','4b2b','4b3b'];
 const layoutLabel=value=>({'single room':'Single room',studio:'Studio'})[value]??value;
 let teams=['北区清洁组','南区清洁组'];
@@ -26,6 +31,40 @@ const html=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt
 const pagesPreview=location.hostname.endsWith(".github.io");
 const pagesMessage="此 GitHub Pages 页面仅供预览。请使用管理员提供的正式网址提交订单或登录。";
 const translations={
+  "清洁工电话": "Cleaner Phone",
+  "打开原图": "Open Original",
+  "下载原图": "Download Original",
+  "无法读取查房照片": "Unable to read the inspection photo",
+  "长租退租清洁": "Long-term Move-out Cleaning",
+  "直销短租清洁": "Direct-booking Cleaning",
+  "直销短租清洁+软装布置": "Direct-booking Cleaning + Styling",
+  "Airbnb清洁": "Airbnb Cleaning",
+  "软装布置": "Styling",
+  "取钥匙方式": "Key Pickup Method",
+  "还钥匙方式": "Key Return Method",
+  "取钥匙备注": "Key Pickup Notes",
+  "还钥匙备注": "Key Return Notes",
+  "请选择其他时填写还钥匙备注（最多 500 字）": "Enter key return notes when choosing Other (up to 500 characters)",
+  "请选择": "Select",
+  "房屋抽屉": "Drawer Inside the Property",
+  "大楼信箱": "Building Mailbox",
+  "找HO": "Collect from HO",
+  "其他": "Other",
+  "放房屋抽屉&不锁门": "Leave in the Property Drawer and Leave Door Unlocked",
+  "放大楼前台": "Leave at Building Reception",
+  "放大楼信箱": "Leave in Building Mailbox",
+  "放清洁工信箱": "Leave in Cleaner's Mailbox",
+  "还给HO": "Return to HO",
+  "填写钥匙交接": "Set Key Handover",
+  "钥匙交接已保存": "Key handover saved",
+  "请选择取钥匙和还钥匙方式": "Select a key pickup and return method",
+  "请选择其他时填写取钥匙备注（最多 500 字）": "Enter key pickup notes when choosing Other (up to 500 characters)",
+  "急单必须发微信消息或打电话通知后勤。": "For urgent orders, you must message Dispatch on WeChat or call them.",
+  "查房照片": "Inspection Photos",
+  "上传查房照片": "Upload Inspection Photos",
+  "查房照片已上传": "Inspection photos uploaded",
+  "请上传 PNG、JPEG 或 WebP 查房照片": "Upload PNG, JPEG or WebP inspection photos",
+  "每单查房照片最多 12 张，合计不超过 5 MB": "Each order can have up to 12 inspection photos, totaling no more than 5 MB",
   "创建清洁团队": "Create Cleaning Team",
   "团队名称": "Team Name",
   "清洁团队已创建": "Cleaning team created",
@@ -214,7 +253,7 @@ $('language').onclick=event=>{
       else if(el.dataset.dateFormat)el.value=value.replace('T',' ');
       else if(el.type==='datetime-local')el.value=value.replace(' ','T');
       else el.value=value;
-      if(name==='type'||name==='role'||el.dataset.slotDate!==undefined)el.onchange?.();
+      if(name==='type'||name==='role'||name==='keyPickup'||name==='keyReturn'||el.dataset.slotDate!==undefined)el.onchange?.();
     }
   }
   toast('');
@@ -290,7 +329,6 @@ let checkoutDirection='ascending';
 const sessions={};
 const internalRoles=['ops','viewer','team','cm','ho','sales'];
 const memberRoles=['cm','ops','team','ho','sales'];
-const teamContacts={'北区清洁组':'0412 345 601（演示）','南区清洁组':'0412 345 602（演示）'};
 const addressKey=value=>String(value??'').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
 let role='tenant', member, orders=[], ownId, activeTeam=teams[0];
 async function api(path, body) {
@@ -333,6 +371,38 @@ async function refresh(){
     orderLoadError=true;renderList();toast(error.message);
   }
 }
+function typeOptions(items,placeholder=''){
+  return (placeholder?'<option value="">'+html(placeholder)+'</option>':'')+
+    items.map(value=>'<option value="'+html(value)+'">'+html(typeLabel(value))+'</option>').join('');
+}
+function keyFields(order={}){
+  return field(t('取钥匙方式'),'<select name="keyPickup" required>'+opts(pickupMethods,t('请选择'))+'</select>')+
+    field(t('还钥匙方式'),'<select name="keyReturn" required>'+opts(returnMethods,t('请选择'))+'</select>')+
+    '<div data-key-note hidden>'+field(t('取钥匙备注'),'<textarea name="keyNote" maxlength="500">'+html(order.keyNote)+'</textarea>')+'</div>'+
+    '<div data-key-return-note hidden>'+field(t('还钥匙备注'),'<textarea name="keyReturnNote" maxlength="500">'+html(order.keyReturnNote)+'</textarea>')+'</div>';
+}
+function bindKeyFields(form,order={}){
+  const {keyPickup,keyReturn,keyNote,keyReturnNote}=form.elements;
+  if(!keyPickup)return;
+  for(const [select,note,selector] of [[keyPickup,keyNote,'[data-key-note]'],[keyReturn,keyReturnNote,'[data-key-return-note]']]){
+    select.value=order[select.name]||'';
+    select.onchange=()=>{
+      const other=select.value==='其他';
+      form.querySelector(selector).hidden=!other;
+      note.disabled=!other;
+      note.required=other;
+    };
+    select.onchange();
+  }
+}
+function readImage(file){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(reader.result);
+    reader.onerror=()=>reject(Error('请上传 PNG、JPEG 或 WebP 查房照片'));
+    reader.readAsDataURL(file);
+  });
+}
 function render(){
   syncLanguage();
   $('heading').classList.toggle('login-title',role==='login');
@@ -357,13 +427,14 @@ function render(){
     return;
   }
   if(role==='admin'){renderAdmin(editingAccount);return;}
-  $('surface').innerHTML=(sessions[role]?'<div class="panel"><button id="logout">'+t('退出登录')+'</button></div>':'')+(['tenant','cmSubmit'].includes(role)?'<div class="panel"><form id="newOrder"><div class="grid">'+
-    field(t('订单类型'),'<select name="type">'+opts(role==='tenant'?types.slice(0,1):types)+'</select>')+
+  $('surface').innerHTML=(sessions[role]?'<div class="panel"><button id="logout">'+t('退出登录')+'</button></div>':'')+(['tenant','cmSubmit'].includes(role)?'<div class="panel">'+(role==='cmSubmit'?'<p class="issue">'+t('急单必须发微信消息或打电话通知后勤。')+'</p>':'')+'<form id="newOrder"><div class="grid">'+
+    field(t('订单类型'),'<select name="type">'+typeOptions(role==='tenant'?types.slice(0,1):types)+'</select>')+
     field(t('房源地址'),'<input name="property" required maxlength="240">')+
     field(t('区域'),'<input name="region" required maxlength="80">')+
     field(t('户型'),'<select name="layout" required>'+'<option value="">'+t('请选择户型')+'</option>'+layouts.map(value=>'<option value="'+html(value)+'">'+html(layoutLabel(value))+'</option>').join('')+'</select>')+
     field(t('租客联系电话'),'<input name="phone" type="tel" required maxlength="40">')+
     slotInput('access',t('可进场时间'))+
+    (role==='cmSubmit'?keyFields():'')+
     '<div id="conditional" class="grid" style="display:contents"></div>'+
     field(t('备注（选填）'),'<textarea name="notes"'+(role==='tenant'?'':' placeholder="'+t('如退回中介，或新的入住安排')+'"')+'></textarea>')+
     '</div><button class="primary">'+t('提交订单')+'</button></form></div>':'')+'<div id="list"></div>';
@@ -373,13 +444,14 @@ function render(){
     const change=()=>{
       const type=form.elements.type.value;
       $('conditional').innerHTML=(type==='Airbnb'?'':field(t('商定金额'),'<input name="price" type="number" min="0.01" max="999999" step="0.01" required>'))+
-       (type===types[0]?'':field(t('下一位住客入住时间'),dateInput('checkin',true))+
+       (!inspectionTypes.includes(type)?'':field(t('下一位住客入住时间'),dateInput('checkin',true))+
        field(t('清洁要求'),'<textarea name="requirements" required></textarea>'))+
        (role==='tenant'?field(t('付款截图'),language==='EN'?'<span class="file-picker"><b>Choose File</b><output>No file selected</output><input name="receipt" aria-label="Choose payment screenshot" type="file" accept="image/png,image/jpeg,image/webp" required></span>':'<input name="receipt" type="file" accept="image/png,image/jpeg,image/webp" required>'):'');
       const receipt=form.elements.receipt;
       if(receipt)receipt.onchange=()=>syncFileName(receipt);
     };
     bindSlotCalendars(form);
+    bindKeyFields(form);
     form.elements.type.onchange=change;change();form.onsubmit=submit;
   }
   renderList();
@@ -478,7 +550,7 @@ async function submit(e){
       data.receipt=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file);});
     }
     const result=await api('/orders',data);
-    ownId=result.id;form.reset();form.elements.type.onchange();form.elements.accessDate.onchange();await refresh();toast(language==='EN'?'Order #'+result.id+' submitted':'订单 #'+result.id+' 已提交');
+    ownId=result.id;form.reset();form.elements.type.onchange();form.elements.keyPickup?.onchange();form.elements.keyReturn?.onchange();form.elements.accessDate.onchange();await refresh();toast(language==='EN'?'Order #'+result.id+' submitted':'订单 #'+result.id+' 已提交');
   } catch(e){toast(e.message);} finally{button.disabled=false;}
 }
 function issue(o){
@@ -497,11 +569,11 @@ function renderList(){
   const internal=internalRoles.includes(role);
   if(internal) visible=visible.filter(o=>Object.entries(filters).every(([k,v])=>!v||(k==='address'?addressKey(o.property).includes(addressKey(v)):k==='from'?(o.start||o.checkout).slice(0,10)>=v:k==='to'?(o.start||o.checkout).slice(0,10)<=v:o[k]===v)));
   const controls=internal?'<div class="panel filters"><input type="text" role="searchbox" aria-label="'+t('房源地址')+'" placeholder="'+t('输入房源地址搜索')+'" data-filter="address"><label>'+t('起始日期')+' '+dateInput('from',false,'',true)+'</label><label>'+t('结束日期')+' '+dateInput('to',false,'',true)+'</label><select aria-label="'+t('区域')+'" data-filter="region">'+opts([...new Set(orders.map(o=>o.region))],t('所有区域'),false)+'</select>'+
-    '<select aria-label="'+t('订单类型')+'" data-filter="type">'+opts(types,t('全部类型'))+'</select>'+
+    '<select aria-label="'+t('订单类型')+'" data-filter="type">'+typeOptions(types,t('全部类型'))+'</select>'+
     '<select aria-label="'+t('订单状态')+'" data-filter="status">'+opts(statuses,t('全部状态'))+'</select>'+
     (role==='team'?'<span>'+html(t(activeTeam))+'</span>':'<select aria-label="'+t('团队')+'" data-filter="team">'+opts(teams,t('所有团队'))+'</select>')+'</div>':'';
   const invalidDates=filters.from&&filters.to&&filters.from>filters.to;
-  const stat=label=>'<div class="stat"><strong>'+visible.filter(o=>o.type===label).length+'</strong>'+t(label)+'</div>';
+  const stat=label=>'<div class="stat"><strong>'+visible.filter(o=>o.type===label).length+'</strong>'+typeLabel(label)+'</div>';
   $('list').innerHTML=controls+(internal?'<div class="stats">'+types.map(stat).join('')+'</div>':'')+
     (invalidDates?'<div class="panel">'+t('结束日期须等于或晚于起始日期')+'</div>':visible.length?orderTable(visible):orderLoadError&&internal?'<div class="panel">'+t('订单加载失败，请重试。')+' <button type="button" id="retryOrders">'+t('重试')+'</button></div>':'<div class="panel">'+t('暂无符合条件的订单')+'</div>');
   if($('retryOrders'))$('retryOrders').onclick=refresh;
@@ -527,6 +599,7 @@ function renderList(){
 const action=(o,name,label=name)=>'<button data-id="'+o.id+'" data-action="'+name+'">'+t(label)+'</button>';
 function orderTable(items){
   const showTeam=internalRoles.includes(role);
+  const showCleanerPhone=['ops','viewer','cm','ho','sales'].includes(role);
   const showPhone=['ops','cm'].includes(role);
   const showPrice=['ops','tenant','cm'].includes(role);
   const showActions=['ops','cm','team'].includes(role);
@@ -534,6 +607,7 @@ function orderTable(items){
   const cell=(value,style='')=>'<td'+(style?' class="'+style+'"':'')+'>'+(value||'—')+'</td>';
   const columns=['房源地址','区域','订单类型','户型','状态'];
   if(showTeam)columns.push('作业时段','清洁团队');
+  if(showCleanerPhone)columns.push('清洁工电话');
   if(showPhone)columns.push('租客联系电话');
   if(showPrice)columns.push('商定金额');
   columns.push('要求／备注');
@@ -544,6 +618,9 @@ function orderTable(items){
   }).map(o=>{
     const warning=role==='tenant'?'':issue(o);
     const notes=[
+      showTeam&&o.keyPickup&&'<div><b>'+t('取钥匙方式')+'</b> '+html(t(o.keyPickup))+(o.keyNote?' · '+html(o.keyNote):'')+'</div>',
+      showTeam&&o.keyReturn&&'<div><b>'+t('还钥匙方式')+'</b> '+html(t(o.keyReturn))+(o.keyReturnNote?' · '+html(o.keyReturnNote):'')+'</div>',
+      ['ops','cm'].includes(role)&&(o.inspectionCount||o.inspectionPhotos?.length)&&'<button type="button" data-inspection="'+o.id+'">'+t('查房照片')+'</button>',
       o.checkin&&'<div><b>'+t('下次入住')+'</b> '+time(o.checkin)+'</div>',
       o.requirements&&'<div><b>'+t('清洁要求')+'</b> '+html(o.requirements)+'</div>',
       o.notes&&'<div><b>'+t('备注')+'</b> '+html(o.notes)+'</div>',
@@ -553,14 +630,17 @@ function orderTable(items){
     ].filter(Boolean).join('');
     const actions=role==='ops'?
       (['待派单','待返工','已排班'].includes(o.status)?action(o,'派工',o.team?'改派／改期':'派工'):'')+
+      (o.status==='已排班'?action(o,'到场开工'):o.status==='清洁中'?action(o,'提交完工'):'')+
+      (inspectionTypes.includes(o.type)&&['待验收','已完成'].includes(o.status)?action(o,'上传查房照片'):'')+
       (o.status==='待验收'?action(o,'验收通过')+action(o,'要求返工'):'')+action(o,'更新异常'):
-      role==='cm'&&o.role==='tenant'?action(o,'添加 CM 备注'):
-      role==='team'&&['已排班','清洁中'].includes(o.status)?action(o,'团队进度',o.status==='已排班'?'到场开工':'提交完工'):'';
+      role==='cm'&&o.role==='tenant'?action(o,'填写钥匙交接')+action(o,'添加 CM 备注'):'';
     return '<tr>'+cell(time(o.checkout),'time-cell')+'<th scope="row"><strong>'+html(o.property)+'</strong><small>订单 #'+html(o.id)+'</small></th>'+
-      cell(html(o.region))+cell(html(t(o.type)))+cell(html(layoutLabel(o.layout)?.replace(/^(\d+b\d+b)$/i,value=>value.toUpperCase())))+
+      cell(html(o.region))+cell(html(typeLabel(o.type)))+cell(html(layoutLabel(o.layout)?.replace(/^(\d+b\d+b)$/i,value=>value.toUpperCase())))+
       cell('<span class="badge">'+html(t(o.status))+'</span>'+(warning?'<small class="issue">'+html(warning)+'</small>':''),'status-cell')+
       (showTeam?cell(o.start?time(o.start)+'<small>'+t('至')+' '+time(o.end)+'</small>':'','time-cell')+
-       cell(o.team?html(t(o.team))+(['ops','viewer','cm','ho','sales'].includes(role)?'<small>'+html(language==='EN'?teamContacts[o.team]?.replace('（演示）',' (demo)'):teamContacts[o.team])+'</small>':''):''):'')+
+       cell(html(t(o.team))):'')+
+      (showCleanerPhone?cell((o.cleanerContacts||[]).map(contact=>'<div>'+html(contact.name)+' · '+
+        '<a href="tel:'+html(contact.phone.replace(/[^0-9+]/g,''))+'">'+html(contact.phone)+'</a></div>').join('')):'')+
       (showPhone?cell(html(o.phone),'time-cell'):'')+
       (showPrice?cell(role==='cm'&&o.role!=='cm'?'':html(o.price)):'')+
       cell(notes,'notes-cell')+(showActions?cell(actions,'table-actions'):'')+'</tr>';
@@ -577,8 +657,43 @@ async function windowReceipt(id){
     if(role!=='ops')return;
     $('editTitle').textContent=t('付款截图');
     $('editFields').innerHTML='<img alt="'+t('付款截图')+'" src="'+html(result.receipt)+'">';
+    $('editFeedback').textContent='';
     $('saveEdit').hidden=true;
     $('editForm').onsubmit=event=>event.preventDefault();
+    $('editor').showModal();
+  }catch(error){toast(error.message);}
+}
+const inspectionUrls=[];
+$('editor').addEventListener('close',()=>{
+  for(const url of inspectionUrls.splice(0))URL.revokeObjectURL(url);
+  $('editor').classList.remove('inspection-view');
+});
+function inspectionFile(photo){
+  const match=/^data:image\/(png|jpeg|webp);base64,([a-z0-9+/=]+)$/i.exec(photo);
+  if(!match)throw Error('无法读取查房照片');
+  const extension=match[1].toLowerCase();
+  const bytes=Uint8Array.from(atob(match[2]),character=>character.charCodeAt(0));
+  return {file:new Blob([bytes],{type:'image/'+extension}),extension};
+}
+async function viewInspection(id){
+  const session=sessions[role];
+  try{
+    const result=await api('/inspections/'+encodeURIComponent(id));
+    if(!['ops','cm'].includes(role)||sessions[role]!==session||$('editor').open)return;
+    const originals=result.photos.map(inspectionFile);
+    $('editTitle').textContent=t('查房照片');
+    $('editFields').innerHTML=originals.map(({file,extension},index)=>{
+      const url=URL.createObjectURL(file);
+      inspectionUrls.push(url);
+      const filename='inspection-'+html(id)+'-'+(index+1)+'.'+extension;
+      return '<figure class="inspection-photo"><img alt="'+t('查房照片')+' '+(index+1)+'" src="'+url+'">'+
+        '<figcaption><a href="'+url+'" target="_blank" rel="noopener">'+t('打开原图')+'</a>'+
+        '<a href="'+url+'" download="'+filename+'">'+t('下载原图')+'</a></figcaption></figure>';
+    }).join('');
+    $('editFeedback').textContent='';
+    $('saveEdit').hidden=true;
+    $('editForm').onsubmit=event=>event.preventDefault();
+    $('editor').classList.add('inspection-view');
     $('editor').showModal();
   }catch(error){toast(error.message);}
 }
@@ -588,6 +703,8 @@ $('surface').addEventListener('click',async e=>{
     windowReceipt(receipt.dataset.receipt);
     return;
   }
+  const inspection=e.target.closest('[data-inspection]');
+  if(inspection){viewInspection(inspection.dataset.inspection);return;}
   if(e.target.closest('#checkoutSort')){
     checkoutDirection=checkoutDirection==='ascending'?'descending':'ascending';
     renderList();
@@ -598,19 +715,43 @@ $('surface').addEventListener('click',async e=>{
   if(!action)return;
   const order=orders.find(o=>o.id===Number(id));
   const payload={id,action,team:activeTeam};
-  if(['派工','更新异常','添加 CM 备注'].includes(action)){
+  if(['派工','更新异常','添加 CM 备注','填写钥匙交接','上传查房照片'].includes(action)){
+    $('editFeedback').textContent='';
     $('saveEdit').hidden=false;
     $('editTitle').textContent=t(action);
     $('editFields').innerHTML=action==='派工'?field(t('清洁团队'),'<select name="team">'+opts(teams)+'</select>')+
       slotInput('start',t('开始'),order.start)+
       slotInput('end',t('结束'),order.end):
+      action==='填写钥匙交接'?keyFields(order):
+      action==='上传查房照片'?field(t('查房照片'),'<input name="photoFiles" type="file" multiple accept="image/png,image/jpeg,image/webp" required>'):
       action==='添加 CM 备注'?field(t('交接备注'),'<textarea name="text" required maxlength="1000" placeholder="'+t('如次日入住或退中介日期')+'"></textarea>'):
       field(t('异常说明（留空清除）'),'<textarea name="issue">'+html(order.issue)+'</textarea>');
+    if(action==='填写钥匙交接')bindKeyFields($('editForm'),order);
     if(action==='派工'){
       bindSlotCalendars($('editForm'));
       if(order.team)$('editForm').elements.team.value=order.team;
     }
-    $('editForm').onsubmit=async event=>{event.preventDefault();try{await api('/update',{...payload,...formData(event.currentTarget)});$('editor').close();await refresh();if(action==='添加 CM 备注')toast('CM 备注已保存');}catch(error){toast(error.message);}};
+    $('editForm').onsubmit=async event=>{
+      event.preventDefault();
+      const form=event.currentTarget,button=$('saveEdit');
+      button.disabled=true;
+      try{
+        const data=formData(form);
+        if(action==='上传查房照片'){
+          const files=[...form.elements.photoFiles.files];
+          if(files.length>12||files.reduce((size,file)=>size+file.size,0)>5_000_000)throw Error('每单查房照片最多 12 张，合计不超过 5 MB');
+          delete data.photoFiles;
+          data.photos=await Promise.all(files.map(readImage));
+        }
+        await api('/update',{...payload,...data});
+        $('editor').close();await refresh();
+        const confirmation={'添加 CM 备注':'CM 备注已保存','填写钥匙交接':'钥匙交接已保存','上传查房照片':'查房照片已上传'}[action];
+        if(confirmation)toast(confirmation);
+      }catch(error){
+        const feedback=$('editFeedback');
+        feedback.textContent=t(error.message);
+      }finally{button.disabled=false;}
+    };
     $('editor').showModal();
     if(action==='添加 CM 备注')$('editForm').elements.text.focus();
   } else {try{await api('/update',payload);await refresh();}catch(error){toast(error.message);}}
