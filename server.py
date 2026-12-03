@@ -295,15 +295,12 @@ class Handler(BaseHTTPRequestHandler):
         start = datetime.fromisoformat(order["checkout"])
         if not clock_time(8) <= start.time() <= clock_time(16):
             raise ValueError("可进场时间须在 08:00 至 16:00 之间")
-        if kind in INSPECTION_TYPES:
-            if not order["checkin"] or not order["requirements"]:
-                raise ValueError("短租单须填写下一位住客入住时间和清洁要求")
-            if datetime.fromisoformat(order["checkin"]) <= start:
-                raise ValueError("入住时间须晚于退房时间")
+        if order["checkin"] and datetime.fromisoformat(order["checkin"]) <= start:
+            raise ValueError("入住时间须晚于退房时间")
         if role == "cm":
             order.update(key_details(data))
         order.update(role=role, type=kind, status="待派单", team="", start="", end="", history=[], issue="")
-        if kind != "Airbnb":
+        if kind not in ("Airbnb", "软装布置"):
             amount = Decimal(data["price"])
             if not amount.is_finite() or not 0 < amount <= 999999 or amount != round(amount, 2):
                 raise ValueError("请填写有效的商定金额")

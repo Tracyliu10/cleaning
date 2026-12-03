@@ -11,6 +11,7 @@ main{max-width:1540px}.order-table{overflow:auto;background:#fff;border:1px soli
 .access-slot{display:grid;gap:7px;min-width:0}.access-slot-title{font-weight:600}.access-controls{display:grid;grid-template-columns:minmax(128px,1fr) minmax(94px,auto);gap:8px}.access-controls>*{min-width:0;width:100%;font-weight:600}.access-calendar{display:block;position:relative}.access-calendar output{display:block;padding:10px;border:1px solid #b7cbc9;border-radius:8px;background:white;white-space:nowrap}.access-calendar input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}.access-calendar:focus-within output{outline:2px solid #007965}.access-calendar input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
 .login-panel{width:min(100%,420px);margin:0 auto;padding:24px}.login-panel .field+.field{margin-top:16px}#heading.login-title{text-align:center;margin-top:16px}#members li{margin-bottom:8px}#members li button{padding:5px 10px;margin-inline-start:8px}
 #editor.inspection-view{width:min(960px,94vw)}.inspection-photo{margin:0;min-width:0}.inspection-photo img{width:100%;height:190px;object-fit:contain;background:#f0f4f5}.inspection-photo figcaption{display:flex;flex-wrap:wrap;gap:8px 14px;margin-top:6px}.inspection-photo a{color:#006759;font-weight:600}
+#editor.inspection-view #editFields{display:block}.inspection-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin:10px 0}.inspection-toolbar button{margin:0}.inspection-viewport{overflow:auto;max-height:65vh;background:#f0f4f5}.inspection-viewport img{display:block;margin:auto;max-width:100%;max-height:65vh;object-fit:contain}.inspection-viewport.enlarged img{max-width:none;max-height:none;min-width:150%;height:auto}.order-table th,.order-table td{min-width:105px}.order-table tr>:first-child{width:174px;min-width:174px;max-width:174px;z-index:2}.order-table tr>:nth-child(2){position:sticky;left:174px;min-width:185px;z-index:1;background:#fff;box-shadow:1px 0 #d6e3e2}.order-table thead tr>:first-child{white-space:normal}.order-table thead tr>:nth-child(2){background:#e1efeb}.order-table tbody tr:nth-child(even)>:nth-child(2){background:#f6faf9}@media(max-width:600px){.order-table tr>:first-child,.order-table tr>:nth-child(2){position:static}}
 </style>
 <header><strong id="brand">清洁调度台</strong><nav id="nav" aria-label="主导航"></nav><div id="language" aria-label="Language"><button type="button" data-lang="CN" aria-label="中文">CN</button> <button type="button" data-lang="EN" aria-label="English">EN</button></div></header>
 <main><h1 id="heading"></h1><p id="pagesNotice" class="panel" hidden></p><section id="surface"></section><p id="message" role="status"></p></main>
@@ -31,6 +32,11 @@ const html=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt
 const pagesPreview=location.hostname.endsWith(".github.io");
 const pagesMessage="此 GitHub Pages 页面仅供预览。请使用管理员提供的正式网址提交订单或登录。";
 const translations={
+  "下一位住客入住时间（选填）": "Next Guest Check-in (optional)",
+  "上一张": "Previous Photo",
+  "下一张": "Next Photo",
+  "放大": "Zoom In",
+  "适应窗口": "Fit to Window",
   "清洁工电话": "Cleaner Phone",
   "打开原图": "Open Original",
   "下载原图": "Download Original",
@@ -260,8 +266,8 @@ $('language').onclick=event=>{
 };
 const opts=(items,placeholder='',translate=true)=>(placeholder?'<option value="">'+placeholder+'</option>':'')+items.map(x=>'<option value="'+html(x)+'">'+html(translate?t(x):x)+'</option>').join('');
 const field=(label,control)=>'<label class="field">'+label+control+'</label>';
-function dateInput(name, withTime, value='', filter=false){
-  const attrs=filter?' data-filter="'+name+'"':' name="'+name+'" required';
+function dateInput(name, withTime, value='', filter=false, required=true){
+  const attrs=filter?' data-filter="'+name+'"':' name="'+name+'"'+(required?' required':'');
   const nativeType=withTime?'datetime-local':'date';
   if(language==='CN')return '<input type="'+nativeType+'"'+attrs+' value="'+html(value)+'">';
   const format=withTime?'YYYY-MM-DD HH:MM':'YYYY-MM-DD';
@@ -377,8 +383,8 @@ function typeOptions(items,placeholder=''){
 }
 function keyFields(order={}){
   return field(t('取钥匙方式'),'<select name="keyPickup" required>'+opts(pickupMethods,t('请选择'))+'</select>')+
-    field(t('还钥匙方式'),'<select name="keyReturn" required>'+opts(returnMethods,t('请选择'))+'</select>')+
     '<div data-key-note hidden>'+field(t('取钥匙备注'),'<textarea name="keyNote" maxlength="500">'+html(order.keyNote)+'</textarea>')+'</div>'+
+    field(t('还钥匙方式'),'<select name="keyReturn" required>'+opts(returnMethods,t('请选择'))+'</select>')+
     '<div data-key-return-note hidden>'+field(t('还钥匙备注'),'<textarea name="keyReturnNote" maxlength="500">'+html(order.keyReturnNote)+'</textarea>')+'</div>';
 }
 function bindKeyFields(form,order={}){
@@ -434,6 +440,7 @@ function render(){
     field(t('户型'),'<select name="layout" required>'+'<option value="">'+t('请选择户型')+'</option>'+layouts.map(value=>'<option value="'+html(value)+'">'+html(layoutLabel(value))+'</option>').join('')+'</select>')+
     field(t('租客联系电话'),'<input name="phone" type="tel" required maxlength="40">')+
     slotInput('access',t('可进场时间'))+
+    field(t('下一位住客入住时间（选填）'),dateInput('checkin',true,'',false,false))+
     (role==='cmSubmit'?keyFields():'')+
     '<div id="conditional" class="grid" style="display:contents"></div>'+
     field(t('备注（选填）'),'<textarea name="notes"'+(role==='tenant'?'':' placeholder="'+t('如退回中介，或新的入住安排')+'"')+'></textarea>')+
@@ -443,9 +450,7 @@ function render(){
     const form=$('newOrder');
     const change=()=>{
       const type=form.elements.type.value;
-      $('conditional').innerHTML=(type==='Airbnb'?'':field(t('商定金额'),'<input name="price" type="number" min="0.01" max="999999" step="0.01" required>'))+
-       (!inspectionTypes.includes(type)?'':field(t('下一位住客入住时间'),dateInput('checkin',true))+
-       field(t('清洁要求'),'<textarea name="requirements" required></textarea>'))+
+      $('conditional').innerHTML=(['Airbnb','软装布置'].includes(type)?'':field(t('商定金额'),'<input name="price" type="number" min="0.01" max="999999" step="0.01" required>'))+
        (role==='tenant'?field(t('付款截图'),language==='EN'?'<span class="file-picker"><b>Choose File</b><output>No file selected</output><input name="receipt" aria-label="Choose payment screenshot" type="file" accept="image/png,image/jpeg,image/webp" required></span>':'<input name="receipt" type="file" accept="image/png,image/jpeg,image/webp" required>'):'');
       const receipt=form.elements.receipt;
       if(receipt)receipt.onchange=()=>syncFileName(receipt);
@@ -610,7 +615,10 @@ function orderTable(items){
   if(showCleanerPhone)columns.push('清洁工电话');
   if(showPhone)columns.push('租客联系电话');
   if(showPrice)columns.push('商定金额');
-  columns.push('要求／备注');
+  columns.push('备注','下次入住');
+  if(showTeam)columns.push('取钥匙方式','取钥匙备注','还钥匙方式','还钥匙备注');
+  if(['ops','tenant'].includes(role))columns.push('付款截图');
+  if(['ops','cm'].includes(role))columns.push('查房照片');
   if(showActions)columns.push('操作');
   const rows=[...items].sort((a,b)=>{
     const result=(a.checkout||'').localeCompare(b.checkout||'');
@@ -618,16 +626,15 @@ function orderTable(items){
   }).map(o=>{
     const warning=role==='tenant'?'':issue(o);
     const notes=[
-      showTeam&&o.keyPickup&&'<div><b>'+t('取钥匙方式')+'</b> '+html(t(o.keyPickup))+(o.keyNote?' · '+html(o.keyNote):'')+'</div>',
-      showTeam&&o.keyReturn&&'<div><b>'+t('还钥匙方式')+'</b> '+html(t(o.keyReturn))+(o.keyReturnNote?' · '+html(o.keyReturnNote):'')+'</div>',
-      ['ops','cm'].includes(role)&&(o.inspectionCount||o.inspectionPhotos?.length)&&'<button type="button" data-inspection="'+o.id+'">'+t('查房照片')+'</button>',
-      o.checkin&&'<div><b>'+t('下次入住')+'</b> '+time(o.checkin)+'</div>',
-      o.requirements&&'<div><b>'+t('清洁要求')+'</b> '+html(o.requirements)+'</div>',
-      o.notes&&'<div><b>'+t('备注')+'</b> '+html(o.notes)+'</div>',
-      ...(showTeam?(o.cmNotes||[]).map(note=>'<div><b>'+t('CM 备注')+'</b> '+html(note.author)+' · '+html(note.text)+'</div>'):[]),
-      o.hasReceipt&&role==='ops'&&'<button type="button" data-receipt="'+o.id+'">'+t('付款截图')+'</button>',
-      o.receipt&&['ops','tenant'].includes(role)&&'<details><summary>'+t('付款截图')+'</summary><img alt="'+t('付款截图')+'" src="'+html(o.receipt)+'"></details>'
+      o.notes&&'<div>'+html(o.notes)+'</div>',
+      o.requirements&&o.requirements!==o.notes&&'<div>'+html(o.requirements)+'</div>',
+      ...(showTeam?(o.cmNotes||[]).map(note=>'<div><b>'+t('CM 备注')+'</b> '+html(note.author)+' · '+html(note.text)+'</div>'):[])
     ].filter(Boolean).join('');
+    const receipt=o.hasReceipt?
+      '<button type="button" data-receipt="'+o.id+'">'+t('付款截图')+'</button>':
+      o.receipt?'<details><summary>'+t('付款截图')+'</summary><img alt="'+t('付款截图')+'" src="'+html(o.receipt)+'"></details>':'';
+    const inspection=(o.inspectionCount||o.inspectionPhotos?.length)?
+      '<button type="button" data-inspection="'+o.id+'">'+t('查房照片')+'</button>':'';
     const actions=role==='ops'?
       (['待派单','待返工','已排班'].includes(o.status)?action(o,'派工',o.team?'改派／改期':'派工'):'')+
       (o.status==='已排班'?action(o,'到场开工'):o.status==='清洁中'?action(o,'提交完工'):'')+
@@ -643,7 +650,11 @@ function orderTable(items){
         '<a href="tel:'+html(contact.phone.replace(/[^0-9+]/g,''))+'">'+html(contact.phone)+'</a></div>').join('')):'')+
       (showPhone?cell(html(o.phone),'time-cell'):'')+
       (showPrice?cell(role==='cm'&&o.role!=='cm'?'':html(o.price)):'')+
-      cell(notes,'notes-cell')+(showActions?cell(actions,'table-actions'):'')+'</tr>';
+      cell(notes,'notes-cell')+cell(time(o.checkin),'time-cell')+
+      (showTeam?cell(html(t(o.keyPickup)))+cell(html(o.keyNote),'notes-cell')+
+        cell(html(t(o.keyReturn)))+cell(html(o.keyReturnNote),'notes-cell'):'')+
+      (['ops','tenant'].includes(role)?cell(receipt):'')+
+      (['ops','cm'].includes(role)?cell(inspection):'')+(showActions?cell(actions,'table-actions'):'')+'</tr>';
   });
   return '<div class="order-table" role="region" aria-label="'+t('清洁订单列表，可横向滚动')+'" tabindex="0"><table aria-label="'+t('清洁订单')+'"><thead><tr>'+
     '<th scope="col" aria-sort="'+checkoutDirection+'">'+t('可进场')+' <button type="button" id="checkoutSort" aria-label="'+t('切换可进场时间排序')+'">' +t(checkoutDirection==='ascending'?'升序 ↑':'降序 ↓')+'</button></th>'+
@@ -682,14 +693,43 @@ async function viewInspection(id){
     if(!['ops','cm'].includes(role)||sessions[role]!==session||$('editor').open)return;
     const originals=result.photos.map(inspectionFile);
     $('editTitle').textContent=t('查房照片');
-    $('editFields').innerHTML=originals.map(({file,extension},index)=>{
+    if(!originals.length)throw Error('无法读取查房照片');
+    const photos=originals.map(({file,extension},index)=>{
       const url=URL.createObjectURL(file);
       inspectionUrls.push(url);
-      const filename='inspection-'+html(id)+'-'+(index+1)+'.'+extension;
-      return '<figure class="inspection-photo"><img alt="'+t('查房照片')+' '+(index+1)+'" src="'+url+'">'+
-        '<figcaption><a href="'+url+'" target="_blank" rel="noopener">'+t('打开原图')+'</a>'+
-        '<a href="'+url+'" download="'+filename+'">'+t('下载原图')+'</a></figcaption></figure>';
-    }).join('');
+      return {url,filename:'inspection-'+html(id)+'-'+(index+1)+'.'+extension};
+    });
+    $('editFields').innerHTML='<div class="inspection-gallery">'+
+      '<div class="inspection-toolbar"><button type="button" id="previousPhoto">'+t('上一张')+'</button>'+
+      '<output id="photoPosition" aria-live="polite"></output><button type="button" id="nextPhoto">'+t('下一张')+'</button>'+
+      '<button type="button" id="zoomPhoto" aria-pressed="false">'+t('放大')+'</button></div>'+
+      '<div id="inspectionViewport" class="inspection-viewport" tabindex="0"><img id="inspectionImage" alt=""></div>'+
+      '<div class="inspection-toolbar"><a id="openOriginal" target="_blank" rel="noopener">'+t('打开原图')+'</a>'+
+      '<a id="downloadOriginal">'+t('下载原图')+'</a></div></div>';
+    let position=0;
+    const viewport=$('inspectionViewport'),zoom=$('zoomPhoto');
+    const zoomTo=expanded=>{
+      viewport.classList.toggle('enlarged',expanded);
+      zoom.setAttribute('aria-pressed',String(expanded));
+      zoom.textContent=t(expanded?'适应窗口':'放大');
+    };
+    const showPhoto=()=>{
+      const photo=photos[position];
+      $('inspectionImage').src=photo.url;
+      $('inspectionImage').alt=t('查房照片')+' '+(position+1);
+      $('photoPosition').textContent=(position+1)+' / '+photos.length;
+      $('openOriginal').href=photo.url;
+      $('downloadOriginal').href=photo.url;
+      $('downloadOriginal').download=photo.filename;
+      zoomTo(false);viewport.scrollLeft=0;viewport.scrollTop=0;
+    };
+    const navigate=step=>{position=(position+step+photos.length)%photos.length;showPhoto();};
+    $('previousPhoto').disabled=photos.length<2;
+    $('nextPhoto').disabled=photos.length<2;
+    $('previousPhoto').onclick=()=>navigate(-1);
+    $('nextPhoto').onclick=()=>navigate(1);
+    zoom.onclick=()=>zoomTo(zoom.getAttribute('aria-pressed')!=='true');
+    showPhoto();
     $('editFeedback').textContent='';
     $('saveEdit').hidden=true;
     $('editForm').onsubmit=event=>event.preventDefault();
