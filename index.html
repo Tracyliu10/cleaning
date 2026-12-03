@@ -39,6 +39,8 @@ const html=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt
 const pagesPreview=location.hostname.endsWith(".github.io");
 const pagesMessage="此 GitHub Pages 页面仅供预览。请使用管理员提供的正式网址提交订单或登录。";
 const translations={
+  "补充操作": "Additional Actions",
+  "正在加载细节图…": "Loading detailed preview…",
   "订单操作":"Order Actions",
   "编辑订单":"Edit Order",
   "取消订单":"Cancel Order",
@@ -656,7 +658,7 @@ function orderTable(items){
   if(['ops','tenant'].includes(role))columns.push('付款截图');
   if(inspectionViewRoles.includes(role))columns.push('查房照片');
   if(role==='cm')columns.push('订单操作');
-  if(showActions)columns.push('操作');
+  if(showActions)columns.push(role==='cm'?'补充操作':'操作');
   const rows=[...items].sort((a,b)=>{
     const result=(a.checkout||'').localeCompare(b.checkout||'');
     return checkoutDirection==='ascending'?result:-result;
@@ -677,7 +679,9 @@ function orderTable(items){
       (o.status==='已排班'?action(o,'到场开工'):o.status==='清洁中'?action(o,'提交完工'):'')+
       (inspectionTypes.includes(o.type)&&['待验收','已完成'].includes(o.status)?action(o,'上传查房照片'):'')+
       (o.status==='待验收'?action(o,'验收通过')+action(o,'要求返工'):'')+action(o,'更新异常'):
-      role==='cm'&&o.role==='tenant'?action(o,'填写钥匙交接')+action(o,'添加 CM 备注'):'';
+      role==='cm'&&o.role==='tenant'?
+      '<select class="cm-actions" data-order-actions="'+html(o.id)+'" aria-label="'+t('补充操作')+' #'+html(o.id)+'">'+
+      opts(['填写钥匙交接','添加 CM 备注'],t('补充操作'))+'</select>':'';
     const cmOrderActions=role==='cm'?
       '<select class="cm-actions" data-order-actions="'+html(o.id)+'" aria-label="'+t('订单操作')+' #'+html(o.id)+'">'+
       opts(['编辑订单',...(!['已取消','已完成'].includes(o.status)?['取消订单']:[]),'删除订单'],t('订单操作'))+'</select>':'';
@@ -694,7 +698,7 @@ function orderTable(items){
       (showTeam?cell(html(t(o.keyPickup)))+cell(html(o.keyNote),'notes-cell')+
         cell(html(t(o.keyReturn)))+cell(html(o.keyReturnNote),'notes-cell'):'')+
       (['ops','tenant'].includes(role)?cell(receipt):'')+
-      (inspectionViewRoles.includes(role)?cell(inspection):'')+(role==='cm'?cell(cmOrderActions,'cm-actions-cell'):'')+(showActions?cell(actions,'table-actions'):'')+'</tr>';
+      (inspectionViewRoles.includes(role)?cell(inspection):'')+(role==='cm'?cell(cmOrderActions,'cm-actions-cell'):'')+(showActions?cell(actions,role==='cm'?'cm-actions-cell':'table-actions'):'')+'</tr>';
   });
   return '<div class="order-table" role="region" aria-label="'+t('清洁订单列表，可上下左右滚动')+'" tabindex="0"><table aria-label="'+t('清洁订单')+'"><thead><tr>'+
     '<th scope="col" aria-sort="'+checkoutDirection+'">'+t('可进场')+' <button type="button" id="checkoutSort" aria-label="'+t('切换可进场时间排序')+'">' +t(checkoutDirection==='ascending'?'升序 ↑':'降序 ↓')+'</button></th>'+
@@ -747,7 +751,7 @@ async function viewInspection(id){
     const count=order?.inspectionCount||order?.inspectionPhotos?.length||0;
     if(!inspectionViewRoles.includes(role)||!session||$('editor').open)return;
     if(!count)throw Error('无法读取查房照片');
-    const photos=new Map(), originals=new Map();
+    const photos=new Map(), originals=new Map(), details=new Map();
     $('editTitle').textContent=t('查房照片');
     $('editFields').innerHTML='<div class="inspection-gallery">'+
       '<div class="inspection-toolbar"><button type="button" id="previousPhoto">'+t('上一张')+'</button>'+
@@ -765,16 +769,16 @@ async function viewInspection(id){
     };
     let viewRequest=0;
     const galleryOpen=()=> $('editor').open&&$('inspectionViewport')===viewport&&sessions[role]===session;
-    const loadPhoto=async(index,variant,cache)=>{
+    const loadPhoto=(index,variant,cache)=>{
       if(cache.has(index))return cache.get(index);
-      const {file,extension}=await loadInspectionFile(id,index,variant,session.token);
-      if(!galleryOpen())return null;
-      if(cache.has(index))return cache.get(index);
-      const url=URL.createObjectURL(file);
-      inspectionUrls.push(url);
-      const photo={url,filename:'inspection-'+id+'-'+(index+1)+'.'+extension};
-      cache.set(index,photo);
-      return photo;
+      const pending=loadInspectionFile(id,index,variant,session.token).then(({file,extension})=>{
+        if(!galleryOpen())return null;
+        const url=URL.createObjectURL(file);
+        inspectionUrls.push(url);
+        return {url,filename:'inspection-'+id+'-'+(index+1)+'.'+extension};
+      }).catch(error=>{cache.delete(index);throw error;});
+      cache.set(index,pending);
+      return pending;
     };
     const showPhoto=async()=>{
       const index=position, request=++viewRequest;
@@ -788,6 +792,7 @@ async function viewInspection(id){
         if(zoom.getAttribute('aria-pressed')!=='true')$('inspectionImage').src=photo.url;
         $('inspectionImage').alt=t('查房照片')+' '+(index+1);
         $('editFeedback').textContent='';
+        if(count>1)loadPhoto((index+1)%count,'preview',photos).catch(()=>{});
       }catch(error){
         if(galleryOpen()&&viewRequest===request){
           const feedback=$('editFeedback');
@@ -820,7 +825,7 @@ async function viewInspection(id){
           link.href=original.url;link.download=original.filename;link.click();
         }
         if(viewRequest===request){
-          if(mode==='zoom'){$('inspectionImage').src=original.url;zoomTo(true);}
+          
           $('editFeedback').textContent='';
         }
       }catch(error){
@@ -830,12 +835,22 @@ async function viewInspection(id){
     };
     $('openOriginal').onclick=()=>useOriginal('open');
     $('downloadOriginal').onclick=()=>useOriginal('download');
-    zoom.onclick=()=>{
+    zoom.onclick=async()=>{
       if(zoom.getAttribute('aria-pressed')==='true'){
-        zoomTo(false);
-        if(photos.has(position))$('inspectionImage').src=photos.get(position).url;
-      }else{
-        useOriginal('zoom');
+        showPhoto();
+        return;
+      }
+      const index=position,request=++viewRequest;
+      zoomTo(true);
+      $('editFeedback').textContent=t('正在加载细节图…');
+      try{
+        const detail=await loadPhoto(index,'detail',details);
+        if(detail&&galleryOpen()&&viewRequest===request){
+          $('inspectionImage').src=detail.url;
+          $('editFeedback').textContent='';
+        }
+      }catch(error){
+        if(galleryOpen()&&viewRequest===request)$('editFeedback').textContent=t(error.message);
       }
     };
     $('editFeedback').textContent='';

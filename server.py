@@ -7,6 +7,7 @@ import hashlib
 import os
 import secrets
 import time
+import sys
 import sqlite3
 from datetime import datetime, time as clock_time, timezone
 from decimal import Decimal, InvalidOperation
@@ -28,18 +29,18 @@ def photo_bytes(photo):
     return media_type, base64.b64decode(encoded, validate=True)
 
 
-def photo_preview(content):
+def photo_preview(content, side=640):
     if Image is None:
         return None
     try:
         with Image.open(io.BytesIO(content)) as image:
             if image.width * image.height > 40_000_000:
                 return None
-            image.draft("RGB", (960, 960))
+            image.draft("RGB", (side, side))
             preview = ImageOps.exif_transpose(image)
-            preview.thumbnail((960, 960))
+            preview.thumbnail((side, side))
             with io.BytesIO() as buffer:
-                preview.convert("RGB").save(buffer, format="JPEG", quality=72)
+                preview.convert("RGB").save(buffer, format="JPEG", quality=65)
                 return buffer.getvalue()
     except (OSError, ValueError, Image.DecompressionBombError):
         return None
@@ -126,20 +127,35 @@ with sqlite3.connect(DB) as db:
         db.execute("UPDATE orders SET body = ? WHERE id = ?", (json.dumps(order), order_id))
 
 
-def add_inspection_photos(db, order_id, order, photos):
-    if order["type"] not in INSPECTION_TYPES or order["status"] not in ("待验收", "已完成"):
-        raise ValueError("当前状态无法执行这项操作")
+def build_inspection_preview(photo):
+    try:
+        return photo_preview(photo_bytes(photo)[1])
+    except (ValueError, binascii.Error):
+        return None
+
+
+def prepare_inspection_photos(photos):
     if (not isinstance(photos, list) or not photos or len(photos) > 12
             or any(not isinstance(photo, str) or not photo.startswith(
                 ("data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,"))
                    for photo in photos)):
         raise ValueError("请上传 PNG、JPEG 或 WebP 查房照片")
+    return [(photo, build_inspection_preview(photo)) for photo in photos]
+
+
+def add_inspection_photos(db, order_id, order, prepared):
+    if order["type"] not in INSPECTION_TYPES or order["status"] not in ("待验收", "已完成"):
+        raise ValueError("当前状态无法执行这项操作")
+    photos = [photo for photo, _ in prepared]
     count, size = db.execute("SELECT count(*), coalesce(sum(length(photo)), 0) "
                              "FROM inspection_photos WHERE order_id = ?", (order_id,)).fetchone()
     if count + len(photos) > 12 or size + sum(map(len, photos)) > 6_700_000:
         raise ValueError("每单查房照片最多 12 张，合计不超过 5 MB")
     db.executemany("INSERT INTO inspection_photos VALUES (?, ?, ?)",
                    ((order_id, index, photo) for index, photo in enumerate(photos, count)))
+    db.executemany("INSERT INTO inspection_previews VALUES (?, ?, ?)",
+                   ((order_id, index, preview) for index, (_, preview) in enumerate(prepared, count)
+                    if preview is not None))
     order["history"].append({"action": "上传查房照片", "at": datetime.now(timezone.utc).isoformat()})
     return count + len(photos)
 
@@ -199,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not row:
                         self.reply(404, {"error": "页面不存在"})
                         return
-                    if variant in ("preview", "original"):
+                    if variant in ("preview", "detail", "original"):
                         try:
                             mime, content = photo_bytes(row[0])
                         except (ValueError, binascii.Error):
@@ -210,6 +226,10 @@ class Handler(BaseHTTPRequestHandler):
                             if preview is not None:
                                 db.execute("INSERT OR IGNORE INTO inspection_previews VALUES (?, ?, ?)", (*key, preview))
                                 db.commit()
+                                mime, content = "image/jpeg", preview
+                        if variant == "detail":
+                            preview = photo_preview(content, side=1440)
+                            if preview is not None and len(preview) < len(content):
                                 mime, content = "image/jpeg", preview
                         self.reply(200, content, mime)
                     else:
@@ -367,6 +387,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(403, {"error": "当前账号无权执行此操作"})
                     return
                 data["author"] = session["username"]
+            prepared = (prepare_inspection_photos(data.get("photos"))
+                        if self.path == "/update" and data["action"] == "上传查房照片" else None)
             inspection_count = None
             with sqlite3.connect(DB, isolation_level=None) as db:
                 db.execute("BEGIN IMMEDIATE")
@@ -389,7 +411,7 @@ class Handler(BaseHTTPRequestHandler):
                         return
                     order = json.loads(row[0])
                     if data["action"] == "上传查房照片":
-                        inspection_count = add_inspection_photos(db, id, order, data.get("photos"))
+                        inspection_count = add_inspection_photos(db, id, order, prepared)
                     else:
                         self.update_order(order, data)
                     if data["action"] == "派工":
@@ -504,7 +526,31 @@ class Handler(BaseHTTPRequestHandler):
         order["history"].append({"action": action, "at": datetime.now(timezone.utc).isoformat()})
 
 
+def warm_inspection_previews():
+    if Image is None:
+        raise SystemExit("Pillow is required. Install python3-pil before generating previews.")
+    with sqlite3.connect(DB, timeout=15) as db:
+        keys = db.execute("SELECT order_id, position FROM inspection_photos ORDER BY order_id, position").fetchall()
+        ready = 0
+        for key in keys:
+            row = db.execute("SELECT photo FROM inspection_photos WHERE order_id=? AND position=?", key).fetchone()
+            if not row:
+                continue
+            preview = build_inspection_preview(row[0])
+            if preview is None:
+                continue
+            with db:
+                db.execute("INSERT OR REPLACE INTO inspection_previews "
+                           "SELECT order_id, position, ? FROM inspection_photos "
+                           "WHERE order_id=? AND position=?", (preview, *key))
+            ready += 1
+    print(f"Inspection previews prepared: {ready}/{len(keys)}")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--warm-inspection-previews"]:
+        warm_inspection_previews()
+        raise SystemExit(0)
     host = os.environ.get("CLEANING_HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8765"))
     server = ThreadingHTTPServer((host, port), Handler)
