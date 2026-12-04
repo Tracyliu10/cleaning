@@ -133,6 +133,12 @@ const translations={
   "区域": "Area",
   "户型": "Layout",
   "请选择户型": "Select layout",
+  "租客姓名": "Tenant Name",
+  "请填写租客姓名（最多80字）": "Enter the tenant name (up to 80 characters)",
+  "支付情况": "Payment Status",
+  "请选择支付情况": "Select the payment status",
+  "已支付": "Paid",
+  "押金抵扣": "Deducted from Deposit",
   "租客联系电话": "Tenant Phone",
   "退房／可进场时间": "Checkout / Access Time",
   "备注（选填）": "Notes (optional)",
@@ -320,6 +326,10 @@ const accessTimes=Array.from({length:33},(_,i)=>{
 });
 const allDayTimes=Array.from({length:96},(_,i)=>String(Math.floor(i/4)).padStart(2,'0')+':'+String(i%4*15).padStart(2,'0'));
 const furnitureTypes=['直销短租清洁+软装布置','软装布置'];
+const paymentStatuses=['已支付','押金抵扣'];
+function paymentField(required=true){
+  return field(t('支付情况'),'<select name="paymentStatus"'+(required?' required':'')+'>'+opts(paymentStatuses,t('请选择'))+'</select>');
+}
 function furnitureField(){
   return field(t('是否进家具'),'<select name="furniture" required><option value="">'+t('请选择')+'</option><option value="yes">'+t('是')+'</option><option value="no">'+t('否')+'</option></select>');
 }
@@ -483,6 +493,7 @@ function render(){
     field(t('房源地址'),'<input name="property" required maxlength="240">')+
     field(t('区域'),'<input name="region" required maxlength="80">')+
     field(t('户型'),'<select name="layout" required>'+'<option value="">'+t('请选择户型')+'</option>'+layouts.map(value=>'<option value="'+html(value)+'">'+html(layoutLabel(value))+'</option>').join('')+'</select>')+
+    '<div id="tenantNameField">'+field(t('租客姓名'),'<input name="tenantName" required maxlength="80">')+'</div>'+
     '<div id="tenantPhoneField">'+field(t('租客联系电话'),'<input name="phone" type="tel" required maxlength="40">')+'</div>'+
     '<div id="furnitureField" hidden>'+furnitureField()+'</div>'+
     slotInput('access',t('可进场时间'))+
@@ -496,11 +507,14 @@ function render(){
     const change=()=>{
       const type=form.elements.type.value;
       const showPhone=type!=='软装布置',showFurniture=furnitureTypes.includes(type);
+      $('tenantNameField').hidden=!showPhone;
+      form.elements.tenantName.disabled=!showPhone;form.elements.tenantName.required=showPhone;
       $('tenantPhoneField').hidden=!showPhone;
       form.elements.phone.disabled=!showPhone;form.elements.phone.required=showPhone;
       $('furnitureField').hidden=!showFurniture;
       form.elements.furniture.disabled=!showFurniture;form.elements.furniture.required=showFurniture;
       $('conditional').innerHTML=(['Airbnb','软装布置'].includes(type)?'':field(t('商定金额'),'<input name="price" type="number" min="0.01" max="999999" step="0.01" required>'))+
+       (role==='cmSubmit'&&!['Airbnb','软装布置'].includes(type)?paymentField():'')+
        (role==='tenant'?field(t('付款截图'),language==='EN'?'<span class="file-picker"><b>Choose File</b><output>No file selected</output><input name="receipt" aria-label="Choose payment screenshot" type="file" accept="image/png,image/jpeg,image/webp" required></span>':'<input name="receipt" type="file" accept="image/png,image/jpeg,image/webp" required>'):'');
       const receipt=form.elements.receipt;
       if(receipt)receipt.onchange=()=>syncFileName(receipt);
@@ -672,8 +686,9 @@ function orderTable(items){
   const columns=['房源地址','区域','订单类型','户型','状态'];
   if(showTeam)columns.push('作业时段','清洁团队');
   if(showCleanerPhone)columns.push('清洁工电话');
-  if(showPhone)columns.push('租客联系电话');
+  if(showPhone)columns.push('租客姓名','租客联系电话');
   if(showPrice)columns.push('商定金额');
+  if(showPhone)columns.push('支付情况');
   columns.push('备注','下次入住','是否进家具');
   if(showTeam)columns.push('取钥匙方式','取钥匙备注','还钥匙方式','还钥匙备注');
   if(['ops','tenant'].includes(role))columns.push('付款截图');
@@ -719,8 +734,9 @@ function orderTable(items){
        cell(html(t(o.team))):'')+
       (showCleanerPhone?cell((o.cleanerContacts||[]).map(contact=>'<div>'+html(contact.name)+' · '+
         '<a href="tel:'+html(contact.phone.replace(/[^0-9+]/g,''))+'">'+html(contact.phone)+'</a></div>').join('')):'')+
-      (showPhone?cell(html(o.phone),'time-cell'):'')+
+      (showPhone?cell(html(o.tenantName))+cell(html(o.phone),'time-cell'):'')+
       (showPrice?cell(role==='cm'&&o.role!=='cm'?'':html(o.price)):'')+
+      (showPhone?cell(html(t(o.paymentStatus||''))):'')+
       cell(notes,'notes-cell')+cell(time(o.checkin),'time-cell')+cell(o.furniture==='yes'?t('是'):o.furniture==='no'?t('否'):'')+
       (showTeam?cell(html(t(o.keyPickup)))+cell(html(o.keyNote),'notes-cell')+
         cell(html(t(o.keyReturn)))+cell(html(o.keyReturnNote),'notes-cell'):'')+
@@ -894,12 +910,13 @@ function orderEditFields(order){
   return field(t('房源地址'),input('property',order.property,'required maxlength="240"'))+
     field(t('区域'),input('region',order.region,'required maxlength="80"'))+
     field(t('户型'),'<select name="layout" required>'+opts(layoutsForOrder,t('请选择户型'),false)+'</select>')+
-    (order.type==='软装布置'?'':field(t('租客联系电话'),input('phone',order.phone,'type="tel" required maxlength="40"')))+
+    (order.type==='软装布置'?'':field(t('租客姓名'),input('tenantName',order.tenantName||'',order.tenantName?'required maxlength="80"':'maxlength="80"'))+
+      field(t('租客联系电话'),input('phone',order.phone,'type="tel" required maxlength="40"')))+
     (furnitureTypes.includes(order.type)?furnitureField():'')+
     slotInput('access',t('可进场时间'),order.checkout)+
     slotInput('checkin',t('下一位住客入住时间（选填）'),order.checkin||'')+
     (order.role!=='cm'||['Airbnb','软装布置'].includes(order.type)?'':field(t('商定金额'),
-      input('price',order.price,'type="number" min="0.01" max="999999" step="0.01" required')))+
+      input('price',order.price,'type="number" min="0.01" max="999999" step="0.01" required'))+paymentField(Boolean(order.paymentStatus)))+
     field(t('备注（选填）'),'<textarea name="notes">'+html(order.notes)+'</textarea>');
 }
 $('surface').addEventListener('click',async e=>{
@@ -946,6 +963,7 @@ async function runOrderAction(control,id,action){
     if(action==='编辑订单'){
       $('editForm').elements.layout.value=order.layout||'';
       if($('editForm').elements.furniture)$('editForm').elements.furniture.value=order.furniture||'';
+      if($('editForm').elements.paymentStatus)$('editForm').elements.paymentStatus.value=order.paymentStatus||'';
       bindSlotCalendars($('editForm'));
     }
     if(action==='填写钥匙交接')bindKeyFields($('editForm'),order);

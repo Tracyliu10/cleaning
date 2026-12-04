@@ -62,6 +62,7 @@ def password_hash(password, salt):
     return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600_000)
 
 TYPES = ("长租退租", "直销短租", "直销短租清洁+软装布置", "Airbnb", "软装布置")
+PAYMENT_STATUSES = ("已支付", "押金抵扣")
 FURNITURE_TYPES = ("直销短租清洁+软装布置", "软装布置")
 INSPECTION_TYPES = (TYPES[1], TYPES[2], TYPES[3])
 KEY_PICKUP = ("房屋抽屉", "大楼信箱", "找HO", "其他")
@@ -286,7 +287,9 @@ class Handler(BaseHTTPRequestHandler):
                     order["hasReceipt"] = bool(receipt)
                 if role in ("team", "viewer", "ho", "sales"):
                     order.pop("phone", None)
+                    order.pop("tenantName", None)
                     order.pop("price", None)
+                    order.pop("paymentStatus", None)
                 if role == "cm" and order["role"] == "tenant":
                     order.pop("price", None)
             self.reply(200, orders)
@@ -451,6 +454,11 @@ class Handler(BaseHTTPRequestHandler):
         for key in ("property", "region", "checkout", "layout") + (() if kind == "软装布置" else ("phone",)):
             if not order[key]:
                 raise ValueError("请填写房源、区域、可进场时间、户型和租客联系电话")
+        if kind != "软装布置":
+            name = data.get("tenantName")
+            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80:
+                raise ValueError("请填写租客姓名（最多80字）")
+            order["tenantName"] = name.strip()
         if order["layout"] not in LAYOUTS:
             raise ValueError("请选择有效户型")
         start = datetime.fromisoformat(order["checkout"])
@@ -472,6 +480,10 @@ class Handler(BaseHTTPRequestHandler):
             if not amount.is_finite() or not 0 < amount <= 999999 or amount != round(amount, 2):
                 raise ValueError("请填写有效的商定金额")
             order["price"] = format(amount, ".2f")
+            if role == "cm":
+                if data.get("paymentStatus") not in PAYMENT_STATUSES:
+                    raise ValueError("请选择支付情况")
+                order["paymentStatus"] = data["paymentStatus"]
         if role == "tenant":
             receipt = data.get("receipt", "")
             if not receipt.startswith(("data:image/png;base64,", "data:image/jpeg;base64,", "data:image/webp;base64,")):
@@ -510,6 +522,18 @@ class Handler(BaseHTTPRequestHandler):
                 changes["furniture"] = data["furniture"]
             if order["type"] == "软装布置":
                 changes["phone"] = ""
+            elif "tenantName" in data:
+                name = data["tenantName"]
+                if not isinstance(name, str) or len(name.strip()) > 80 or (order.get("tenantName") and not name.strip()):
+                    raise ValueError("请填写租客姓名（最多80字）")
+                if name.strip():
+                    changes["tenantName"] = name.strip()
+            if order["role"] == "cm" and order["type"] not in ("Airbnb", "软装布置") and "paymentStatus" in data:
+                payment_status = data["paymentStatus"]
+                if payment_status not in PAYMENT_STATUSES and (payment_status != "" or order.get("paymentStatus")):
+                    raise ValueError("请选择支付情况")
+                if payment_status:
+                    changes["paymentStatus"] = payment_status
             order.update(changes)
         elif action == "取消订单" and order["status"] not in ("已取消", "已完成"):
             order["status"] = "已取消"
