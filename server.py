@@ -285,9 +285,10 @@ class Handler(BaseHTTPRequestHandler):
                 receipt = order.pop("receipt", None)
                 if role == "ops":
                     order["hasReceipt"] = bool(receipt)
-                if role in ("team", "viewer", "ho", "sales"):
+                if role in ("team", "viewer"):
                     order.pop("phone", None)
                     order.pop("tenantName", None)
+                if role in ("team", "viewer", "ho", "sales"):
                     order.pop("price", None)
                     order.pop("paymentStatus", None)
                 if role == "cm" and order["role"] == "tenant":

@@ -678,7 +678,8 @@ const action=(o,name,label=name)=>'<button data-id="'+o.id+'" data-action="'+nam
 function orderTable(items){
   const showTeam=internalRoles.includes(role);
   const showCleanerPhone=['ops','viewer','cm','ho','sales'].includes(role);
-  const showPhone=['ops','cm'].includes(role);
+  const showPhone=['ops','cm','ho','sales'].includes(role);
+  const showPaymentStatus=['ops','cm'].includes(role);
   const showPrice=['ops','tenant','cm'].includes(role);
   const showActions=['ops','cm','team'].includes(role);
   const time=value=>html(value?.replace('T',' ')||'—');
@@ -688,7 +689,7 @@ function orderTable(items){
   if(showCleanerPhone)columns.push('清洁工电话');
   if(showPhone)columns.push('租客姓名','租客联系电话');
   if(showPrice)columns.push('商定金额');
-  if(showPhone)columns.push('支付情况');
+  if(showPaymentStatus)columns.push('支付情况');
   columns.push('备注','下次入住','是否进家具');
   if(showTeam)columns.push('取钥匙方式','取钥匙备注','还钥匙方式','还钥匙备注');
   if(['ops','tenant'].includes(role))columns.push('付款截图');
@@ -736,7 +737,7 @@ function orderTable(items){
         '<a href="tel:'+html(contact.phone.replace(/[^0-9+]/g,''))+'">'+html(contact.phone)+'</a></div>').join('')):'')+
       (showPhone?cell(html(o.tenantName))+cell(html(o.phone),'time-cell'):'')+
       (showPrice?cell(role==='cm'&&o.role!=='cm'?'':html(o.price)):'')+
-      (showPhone?cell(html(t(o.paymentStatus||''))):'')+
+      (showPaymentStatus?cell(html(t(o.paymentStatus||''))):'')+
       cell(notes,'notes-cell')+cell(time(o.checkin),'time-cell')+cell(o.furniture==='yes'?t('是'):o.furniture==='no'?t('否'):'')+
       (showTeam?cell(html(t(o.keyPickup)))+cell(html(o.keyNote),'notes-cell')+
         cell(html(t(o.keyReturn)))+cell(html(o.keyReturnNote),'notes-cell'):'')+
