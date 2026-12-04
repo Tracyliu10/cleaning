@@ -62,6 +62,7 @@ def password_hash(password, salt):
     return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 600_000)
 
 TYPES = ("长租退租", "直销短租", "直销短租清洁+软装布置", "Airbnb", "软装布置")
+FURNITURE_TYPES = ("直销短租清洁+软装布置", "软装布置")
 INSPECTION_TYPES = (TYPES[1], TYPES[2], TYPES[3])
 KEY_PICKUP = ("房屋抽屉", "大楼信箱", "找HO", "其他")
 KEY_RETURN = ("放房屋抽屉&不锁门", "放大楼前台", "放大楼信箱", "放清洁工信箱", "还给HO", "其他")
@@ -183,6 +184,12 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             self.reply(200, (ROOT / "index.html").read_bytes(), "text/html")
+        elif path == "/session":
+            session = self.session()
+            if not session:
+                self.reply(401, {"error": "请先登录"})
+                return
+            self.reply(200, {key: session[key] for key in ("username", "name", "role", "team")})
         elif path == "/teams":
             role = self.session().get("role")
             if role not in (*MEMBER_ROLES, "admin"):
@@ -441,7 +448,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("请选择可提交的订单类型")
         fields = ("property", "region", "checkout", "checkin", "requirements", "notes", "layout", "phone")
         order = {key: str(data.get(key, "")).strip() for key in fields}
-        for key in ("property", "region", "checkout", "layout", "phone"):
+        for key in ("property", "region", "checkout", "layout") + (() if kind == "软装布置" else ("phone",)):
             if not order[key]:
                 raise ValueError("请填写房源、区域、可进场时间、户型和租客联系电话")
         if order["layout"] not in LAYOUTS:
@@ -451,6 +458,12 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("可进场时间须在 08:00 至 16:00 之间")
         if order["checkin"] and datetime.fromisoformat(order["checkin"]) <= start:
             raise ValueError("入住时间须晚于退房时间")
+        if kind in FURNITURE_TYPES:
+            if data.get("furniture") not in ("yes", "no"):
+                raise ValueError("请选择是否进家具")
+            order["furniture"] = data["furniture"]
+        if kind == "软装布置":
+            order["phone"] = ""
         if role == "cm":
             order.update(key_details(data))
         order.update(role=role, type=kind, status="待派单", team="", start="", end="", history=[], issue="")
@@ -472,7 +485,7 @@ class Handler(BaseHTTPRequestHandler):
         if action == "编辑订单":
             fields = ("property", "region", "layout", "phone", "checkout", "checkin", "notes")
             changes = {key: str(data.get(key, "")).strip() for key in fields}
-            if not all(changes[key] for key in ("property", "region", "layout", "phone", "checkout")):
+            if not all(changes[key] for key in ("property", "region", "layout", "checkout")) or (order["type"] != "软装布置" and not changes["phone"]):
                 raise ValueError("请填写房源、区域、可进场时间、户型和租客联系电话")
             if changes["layout"] not in LAYOUTS and changes["layout"] != order.get("layout"):
                 raise ValueError("请选择有效户型")
@@ -491,6 +504,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not amount.is_finite() or not 0 < amount <= 999999 or amount != round(amount, 2):
                     raise ValueError("请填写有效的商定金额")
                 changes["price"] = format(amount, ".2f")
+            if order["type"] in FURNITURE_TYPES and "furniture" in data:
+                if data["furniture"] not in ("yes", "no"):
+                    raise ValueError("请选择是否进家具")
+                changes["furniture"] = data["furniture"]
+            if order["type"] == "软装布置":
+                changes["phone"] = ""
             order.update(changes)
         elif action == "取消订单" and order["status"] not in ("已取消", "已完成"):
             order["status"] = "已取消"
