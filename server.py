@@ -425,13 +425,6 @@ class Handler(BaseHTTPRequestHandler):
                         inspection_count = add_inspection_photos(db, id, order, prepared)
                     else:
                         self.update_order(order, data)
-                    if data["action"] == "派工":
-                        for (body,) in db.execute("SELECT body FROM orders WHERE id != ?", (id,)):
-                            other = json.loads(body)
-                            if (other["team"] == order["team"] and
-                                    other["status"] in ("已排班", "清洁中") and
-                                    order["start"] < other["end"] and other["start"] < order["end"]):
-                                raise ValueError("该团队已有重叠的作业安排")
                     db.execute("UPDATE orders SET body = ? WHERE id = ?", (json.dumps(order), id))
                 else:
                     raise ValueError("操作不存在")
