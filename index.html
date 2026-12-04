@@ -27,7 +27,7 @@ header{padding-block:14px;gap:12px}.header-tools,.header-account{display:flex;al
 const roles={ops:'后勤调度',tenant:'租客下单',cmSubmit:'CM 下单',cm:'CM 工作台',team:'清洁团队',viewer:'HO／销售',ho:'HO',sales:'销售',admin:'账号管理',login:'登录'};
 const types=['长租退租','直销短租','直销短租清洁+软装布置','Airbnb','软装布置'];
 const inspectionTypes=types.slice(1,4);
-const pickupMethods=['房屋抽屉','大楼信箱','找HO','其他'];
+const pickupMethods=['房屋抽屉','大楼信箱','找HO','联系租客','其他'];
 const returnMethods=['放房屋抽屉&不锁门','放大楼前台','放大楼信箱','放清洁工信箱','还给HO','其他'];
 const typeLabel=value=>t(({'长租退租':'长租退租清洁','直销短租':'直销短租清洁',Airbnb:'Airbnb清洁'})[value]||value);
 const layouts=['single room','studio','1b1b','2b1b','2b2b','3b2b','4b2b','4b3b'];
@@ -84,6 +84,7 @@ const translations={
   "房屋抽屉": "Drawer Inside the Property",
   "大楼信箱": "Building Mailbox",
   "找HO": "Collect from HO",
+  "联系租客": "Contact Tenant",
   "其他": "Other",
   "放房屋抽屉&不锁门": "Leave in the Property Drawer and Leave Door Unlocked",
   "放大楼前台": "Leave at Building Reception",
