@@ -420,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/update":
                 role = session.get("role")
                 action = data["action"]
-                allowed = {"ops": ("派工", "更新异常", "验收通过", "要求返工", "到场开工", "提交完工", "上传查房照片", "撤回上一步"),
+                allowed = {"ops": ("派工", "更新异常", "验收通过", "要求返工", "到场开工", "提交完工", "上传查房照片", "撤回到上一步"),
                            "cm": ("添加 CM 备注", "填写钥匙交接", "编辑订单", "取消订单", "删除订单")}
                 if action not in allowed.get(role, ()):
                     self.reply(403, {"error": "当前账号无权执行此操作"})
@@ -516,7 +516,7 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def update_order(order, data):
         action = data["action"]
-        if action == "撤回上一步":
+        if action == "撤回到上一步":
             step = undo_step(order)
             if not step or data.get("undoRevision") != step["revision"]:
                 raise ValueError("订单已有更新或上一步无法撤回，请刷新后重试")
