@@ -329,6 +329,12 @@ const accessTimes=Array.from({length:33},(_,i)=>{
   return String(Math.floor(minutes/60)).padStart(2,'0')+':'+String(minutes%60).padStart(2,'0');
 });
 const allDayTimes=Array.from({length:96},(_,i)=>String(Math.floor(i/4)).padStart(2,'0')+':'+String(i%4*15).padStart(2,'0'));
+const dispatchEndTimes=[...allDayTimes,'24:00'];
+function shiftSlotDate(date,days){
+  const shifted=new Date(date+'T00:00:00Z');
+  shifted.setUTCDate(shifted.getUTCDate()+days);
+  return shifted.toISOString().slice(0,10);
+}
 const furnitureTypes=['直销短租清洁+软装布置','软装布置'];
 const paymentStatuses=['已支付','押金抵扣'];
 function paymentField(required=true){
@@ -338,8 +344,12 @@ function furnitureField(){
   return field(t('是否进家具'),'<select name="furniture" required><option value="">'+t('请选择')+'</option><option value="yes">'+t('是')+'</option><option value="no">'+t('否')+'</option></select>');
 }
 function slotInput(name,label,value=''){
-  const [date='',time='']=value.split('T');
-  const optional=name==='checkin',times=optional?allDayTimes:accessTimes;
+  let [date='',time='']=value.split('T');
+  if(name==='end'&&date&&time==='00:00'){
+    date=shiftSlotDate(date,-1);
+    time='24:00';
+  }
+  const optional=name==='checkin',times=name==='end'?dispatchEndTimes:optional?allDayTimes:accessTimes;
   const choices=time&&!times.includes(time)?[...times,time].sort():times;
   return '<div class="access-slot" role="group" aria-labelledby="'+name+'SlotTitle">'+
     '<span class="access-slot-title" id="'+name+'SlotTitle">'+html(label)+'</span>'+
@@ -370,7 +380,7 @@ function formData(form){
     if(data[key+'Date']!==undefined){
       const date=data[key+'Date'],time=data[key+'Time'];
       if(key==='checkin'&&Boolean(date)!==Boolean(time))throw Error('入住日期和时间须一起填写');
-      data[target]=date&&time?date+'T'+time:'';
+      data[target]=date&&time?(key==='end'&&time==='24:00'?shiftSlotDate(date,1)+'T00:00':date+'T'+time):'';
       delete data[key+'Date'];
       delete data[key+'Time'];
     }
